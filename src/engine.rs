@@ -12,7 +12,7 @@ use crate::context::{self, ScreenContext};
 use crate::ffi::{
     FFMenuCallbacks, ff_app_stop, ff_menubar_init, ff_menubar_update, ff_overlay_hide,
     ff_overlay_init, ff_overlay_set_position, ff_overlay_show_latched, ff_overlay_show_recording,
-    ff_overlay_show_working, show_card, show_toast, to_cstring,
+    ff_overlay_show_working, show_toast, to_cstring,
 };
 use crate::history::History;
 use crate::hotkey::{HotkeyEvent, HotkeyHandle, format_trigger_label};
@@ -170,6 +170,8 @@ struct EngineActor {
     last_error: Option<String>,
     pending_ctx_rx: Option<crossbeam_channel::Receiver<ScreenContext>>,
     latest_ctx: ScreenContext,
+    pending_clip_rx: Option<crossbeam_channel::Receiver<inject::PreSnapshot>>,
+    pre_snap: Option<inject::PreSnapshot>,
     audio_poll_buf: Vec<f32>,
 }
 
@@ -197,8 +199,11 @@ impl EngineActor {
             last_error: None,
             pending_ctx_rx: None,
             latest_ctx: ScreenContext::default(),
+            pending_clip_rx: None,
+            pre_snap: None,
             audio_poll_buf: Vec::with_capacity(4096),
         };
+        inject::warmup_event_source();
         actor.load_asr();
         // Pre-warm LLM in background if configured and file exists
         if actor.cfg.llm.enabled && actor.llm.is_model_available() {
@@ -587,6 +592,14 @@ impl EngineActor {
             .ok();
         self.pending_ctx_rx = Some(rx);
 
+        // Pre-snapshot clipboard off the critical path while the user speaks (0ms at key-up)
+        self.pre_snap = None;
+        self.pending_clip_rx = if self.cfg.output.restore_clipboard {
+            Some(inject::spawn_presnapshot())
+        } else {
+            None
+        };
+
         // Open ASR session & reset streaming LLM sentence pipeline
         self.llm.start_session();
         if let Some(asr) = self.asr.as_mut() {
@@ -634,8 +647,14 @@ impl EngineActor {
                     asr.apply_context(&ctx.hints);
                 }
                 self.latest_ctx = ctx;
-                self.llm.cancel_session();
-        self.pending_ctx_rx = None;
+                self.pending_ctx_rx = None;
+            }
+        }
+        // Harvest pre-captured clipboard snapshot off the critical path
+        if let Some(rx) = &self.pending_clip_rx {
+            if let Ok(snap) = rx.try_recv() {
+                self.pre_snap = Some(snap);
+                self.pending_clip_rx = None;
             }
         }
         // Drain newly captured 16kHz audio straight into ASR backend
@@ -676,6 +695,8 @@ impl EngineActor {
         }
         self.llm.cancel_session();
         self.pending_ctx_rx = None;
+        self.pending_clip_rx = None;
+        self.pre_snap = None;
         self.state = RunState::Idle;
         unsafe { ff_overlay_hide() };
         self.sync_menu();
@@ -761,8 +782,20 @@ impl EngineActor {
             return;
         }
 
-        // If no text field is focused, display the copyable floating card instead of pasting to void
-        if context::no_text_target() {
+        // Harvest pre-captured clipboard snapshot if it finished during speech
+        if let Some(rx) = self.pending_clip_rx.take() {
+            if let Ok(snap) = rx.try_recv() {
+                self.pre_snap = Some(snap);
+            }
+        }
+        let pre_snap = self.pre_snap.take();
+
+        // Single-IPC probe of focused element: decides instant auto-paste/replace vs. auto-clipboard
+        let target = context::probe_focused_target(&app_name, self.cfg.output.prefer_ax_insert, 64);
+
+        if target.no_text_target {
+            // No text box focused: copy automatically to clipboard (~0.3ms) and notify cleanly
+            let delivery = inject::deliver_fast(&target, &final_text, &self.cfg.output, &known, None);
             let total_ms = t_release.elapsed().as_secs_f64() * 1000.0;
             self.last_text = final_text.clone();
             if let Some(h) = &self.history {
@@ -772,22 +805,40 @@ impl EngineActor {
                     audio_ms,
                     asr_out.finalize_ms,
                     llm_ms,
-                    0.0,
+                    delivery.elapsed_ms,
                     total_ms,
                     &asr_out.engine,
                     &app_name,
                 );
             }
-            show_card(&final_text);
+            let preview: String = if final_text.chars().count() > 38 {
+                format!("{}…", final_text.chars().take(37).collect::<String>())
+            } else {
+                final_text.clone()
+            };
+            show_toast("Copied to clipboard", &preview, 2.4);
+            info!(
+                "CADENT {} words ({} chars) | total {:.1}ms (asr {:.1}ms, llm {:.1}ms{}{}, inject {:.1}ms [Clip], ctx {:.1}ms) | audio {:.1}s | app={}",
+                final_text.split_whitespace().count(),
+                delivery.inserted.len(),
+                total_ms,
+                asr_out.finalize_ms,
+                llm_ms,
+                if llm_used { "" } else { " skipped" },
+                if piped_sents > 0 { format!(" +{piped_sents} piped") } else { String::new() },
+                delivery.elapsed_ms,
+                self.latest_ctx.elapsed_ms,
+                audio_ms / 1000.0,
+                app_name
+            );
             self.state = RunState::Idle;
             self.sync_menu();
             return;
         }
 
-        // Boundary-aware delivery (direct AXSelectedText fast-path or multi-type clipboard Cmd+V)
-        let before = context::caret_context(64);
+        // Instant auto-paste / selection replacement (direct AXSelectedText or zero-sleep Cmd+V)
         unsafe { ff_overlay_hide() };
-        let delivery = inject::deliver(&final_text, &self.cfg.output, before.as_deref(), &known);
+        let delivery = inject::deliver_fast(&target, &final_text, &self.cfg.output, &known, pre_snap);
         let total_ms = t_release.elapsed().as_secs_f64() * 1000.0;
 
         self.last_text = final_text.clone();
@@ -808,6 +859,7 @@ impl EngineActor {
         let method_tag = match delivery.method {
             DeliveryMethod::AxDirect => "AX",
             DeliveryMethod::ClipboardPaste => "Paste",
+            DeliveryMethod::AutoClipboard => "Clip",
         };
         info!(
             "CADENT {} words ({} chars) | total {:.1}ms (asr {:.1}ms, llm {:.1}ms{}{}, inject {:.1}ms [{}], ctx {:.1}ms) | audio {:.1}s | app={}",

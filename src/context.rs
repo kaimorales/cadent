@@ -172,120 +172,261 @@ const NON_TEXT_ROLES: &[&str] = &[
     "AXCheckBox",
     "AXRadioButton",
     "AXPopUpButton",
+    "AXStaticText",
+    "AXToolbar",
+    "AXTabGroup",
+    "AXSplitGroup",
+    "AXLink",
+    "AXHeading",
+    "AXSlider",
+    "AXDisclosureTriangle",
 ];
 
-/// Fast direct text insertion at the caret via AXSelectedText (~1–3ms, zero clipboard touch!).
-/// Verifies that the element is editable & settable before writing.
-pub fn try_ax_insert_at_caret(text: &str) -> bool {
+const CONTAINER_NON_TEXT_ROLES: &[&str] = &[
+    "AXWindow",
+    "AXApplication",
+    "AXScrollArea",
+];
+
+/// Apps whose primary editing canvas reports AXWindow/AXGroup/AXScrollArea rather than AXTextArea.
+const CUSTOM_CANVAS_APPS: &[&str] = &[
+    "terminal",
+    "ghostty",
+    "iterm2",
+    "alacritty",
+    "wezterm",
+    "kitty",
+    "warp",
+    "zed",
+    "emacs",
+    "neovide",
+    "cursor",
+    "code",
+    "visual studio code",
+];
+
+/// Single-IPC snapshot of the currently focused UI element for instant delivery.
+/// Avoids repeating NSWorkspace + AXFocusedUIElement round-trips between target detection,
+/// caret context inspection, and direct AXSelectedText insertion.
+pub struct FocusedTarget {
+    elem: Option<CfOwned>,
+    pub no_text_target: bool,
+    pub can_ax_insert: bool,
+    pub before: Option<String>,
+    pub after_char: Option<char>,
+    pub selected_starts_upper: bool,
+}
+
+impl FocusedTarget {
+    /// Instant direct replacement of selected text (or insert at caret) using the
+    /// already-fetched AXUIElementRef (~0.5–1.5 ms, zero extra focus IPC, zero clipboard touch).
+    pub fn try_ax_insert(&self, text: &str) -> bool {
+        if !self.can_ax_insert {
+            return false;
+        }
+        let Some(ref owned) = self.elem else {
+            return false;
+        };
+        let el = owned.0 as AXUIElementRef;
+        unsafe {
+            let attr = cf_str("AXSelectedText");
+            let before_range = ax_attr_range(el, "AXSelectedTextRange");
+            let val = cf_str(text);
+            if AXUIElementSetAttributeValue(el, attr.0, val.0) != K_AX_ERROR_SUCCESS {
+                return false;
+            }
+            // Verify caret/selection actually moved (catches controls that return 0 but ignore AX writes)
+            if let (Some(b), Some(a)) = (before_range, ax_attr_range(el, "AXSelectedTextRange")) {
+                let expected_delta = text.encode_utf16().count() as isize;
+                if a.location == b.location && a.length == b.length && expected_delta > 0 {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+/// Probe the focused UI element ONCE to decide:
+///   1. Whether a text target is focused (vs. auto-clipboard fallback)
+///   2. Whether direct AXSelectedText insertion is supported
+///   3. Text immediately before and after the caret/selection (for clean replacement spacing)
+pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars: usize) -> FocusedTarget {
     let pid = frontmost_app_pid();
     if pid <= 0 {
-        return false;
+        return FocusedTarget {
+            elem: None,
+            no_text_target: true,
+            can_ax_insert: false,
+            before: None,
+            after_char: None,
+            selected_starts_upper: false,
+        };
     }
     unsafe {
         let app_el = CfOwned(AXUIElementCreateApplication(pid));
         if app_el.0.is_null() {
-            return false;
+            return FocusedTarget {
+                elem: None,
+                no_text_target: false,
+                can_ax_insert: false,
+                before: None,
+                after_char: None,
+                selected_starts_upper: false,
+            };
         }
         let focused = match ax_copy_attr(app_el.0 as AXUIElementRef, "AXFocusedUIElement") {
             Ok(v) => v,
-            Err(_) => return false,
+            Err(K_AX_ERROR_NO_VALUE) => {
+                // Nothing focused (e.g. Desktop, Finder background) unless custom canvas terminal/editor
+                let low = app_name.trim().to_lowercase();
+                let is_canvas = CUSTOM_CANVAS_APPS.iter().any(|&a| a == low);
+                return FocusedTarget {
+                    elem: None,
+                    no_text_target: !is_canvas,
+                    can_ax_insert: false,
+                    before: None,
+                    after_char: None,
+                    selected_starts_upper: false,
+                };
+            }
+            Err(_) => {
+                return FocusedTarget {
+                    elem: None,
+                    no_text_target: false,
+                    can_ax_insert: false,
+                    before: None,
+                    after_char: None,
+                    selected_starts_upper: false,
+                };
+            }
         };
+
         let el = focused.0 as AXUIElementRef;
         let role = ax_attr_string(el, "AXRole").unwrap_or_default();
-        // Only direct-insert into native standard text controls (Electron/WebArea often accept
-        // AXSelectedText silently without updating internal React/ProseMirror state).
-        if role != "AXTextArea" && role != "AXTextField" && role != "AXSearchField" {
-            return false;
-        }
-        let attr = cf_str("AXSelectedText");
-        let mut settable = false;
-        if AXUIElementIsAttributeSettable(el, attr.0, &mut settable) != K_AX_ERROR_SUCCESS
-            || !settable
-        {
-            return false;
-        }
-        let before_range = ax_attr_range(el, "AXSelectedTextRange");
-        let val = cf_str(text);
-        if AXUIElementSetAttributeValue(el, attr.0, val.0) != K_AX_ERROR_SUCCESS {
-            return false;
-        }
-        // Verify the caret actually moved (catches apps that return 0 but ignore AX writes)
-        if let (Some(b), Some(a)) = (before_range, ax_attr_range(el, "AXSelectedTextRange")) {
-            let expected_delta = text.encode_utf16().count() as isize;
-            if a.location == b.location && expected_delta > 0 {
-                return false;
+
+        let sel_attr = cf_str("AXSelectedText");
+        let mut sel_settable = false;
+        let has_settable_sel = AXUIElementIsAttributeSettable(el, sel_attr.0, &mut sel_settable)
+            == K_AX_ERROR_SUCCESS
+            && sel_settable;
+
+        // 1. Definite non-text UI element?
+        if NON_TEXT_ROLES.contains(&role.as_str()) {
+            let editable = ax_attr_bool(el, "AXEditable").unwrap_or(false);
+            if !editable && !has_settable_sel {
+                return FocusedTarget {
+                    elem: None,
+                    no_text_target: true,
+                    can_ax_insert: false,
+                    before: None,
+                    after_char: None,
+                    selected_starts_upper: false,
+                };
             }
         }
-        true
+        if CONTAINER_NON_TEXT_ROLES.contains(&role.as_str()) {
+            let low = app_name.trim().to_lowercase();
+            let is_canvas = CUSTOM_CANVAS_APPS.iter().any(|&a| a == low);
+            let editable = ax_attr_bool(el, "AXEditable").unwrap_or(false);
+            if !is_canvas && !editable && !has_settable_sel {
+                return FocusedTarget {
+                    elem: None,
+                    no_text_target: true,
+                    can_ax_insert: false,
+                    before: None,
+                    after_char: None,
+                    selected_starts_upper: false,
+                };
+            }
+        }
+
+        // 2. Direct AXSelectedText fast path (native standard text controls only —
+        //    Electron/WebArea often return success without updating React/ProseMirror state).
+        let is_native_text =
+            role == "AXTextArea" || role == "AXTextField" || role == "AXSearchField";
+        let can_ax_insert = prefer_ax_insert && is_native_text && has_settable_sel;
+
+        // 3. Read caret/selection boundary context on this same AXUIElementRef
+        let mut before = None;
+        let mut after_char = None;
+        let mut selected_starts_upper = false;
+        if EDITABLE_ROLES.contains(&role.as_str()) {
+            if let (Some(rng), Some(val)) = (
+                ax_attr_range(el, "AXSelectedTextRange"),
+                ax_attr_string(el, "AXValue"),
+            ) {
+                let start_u16 = rng.location.max(0) as usize;
+                let end_u16 = (rng.location.max(0) + rng.length.max(0)) as usize;
+                let mut start_byte = 0usize;
+                let mut end_byte = val.len();
+                let mut seen_u16 = 0usize;
+                let mut found_start = false;
+                for (bidx, ch) in val.char_indices() {
+                    if !found_start && seen_u16 >= start_u16 {
+                        start_byte = bidx;
+                        found_start = true;
+                    }
+                    if seen_u16 >= end_u16 {
+                        end_byte = bidx;
+                        break;
+                    }
+                    seen_u16 += ch.len_utf16();
+                }
+                if !found_start {
+                    start_byte = val.len();
+                }
+                if end_byte < start_byte {
+                    end_byte = start_byte;
+                }
+                let prefix = &val[..start_byte];
+                let slice_start = prefix
+                    .char_indices()
+                    .rev()
+                    .nth(before_chars.saturating_sub(1))
+                    .map(|(i, _)| i)
+                    .unwrap_or(0);
+                before = Some(prefix[slice_start..].to_string());
+                after_char = val[end_byte..].chars().next();
+                if rng.length > 0 && end_byte > start_byte {
+                    selected_starts_upper = val[start_byte..end_byte]
+                        .chars()
+                        .next()
+                        .map(|c| c.is_uppercase())
+                        .unwrap_or(false);
+                }
+            }
+        }
+
+        FocusedTarget {
+            elem: Some(focused),
+            no_text_target: false,
+            can_ax_insert,
+            before,
+            after_char,
+            selected_starts_upper,
+        }
     }
+}
+
+/// Fast direct text insertion at the caret via AXSelectedText (~1–3ms, zero clipboard touch!).
+/// Verifies that the element is editable & settable before writing.
+#[allow(dead_code)]
+pub fn try_ax_insert_at_caret(text: &str) -> bool {
+    let target = probe_focused_target("", true, 0);
+    target.try_ax_insert(text)
 }
 
 /// True only when Accessibility confirms there is certainly no text box focused.
+#[allow(dead_code)]
 pub fn no_text_target() -> bool {
-    let pid = frontmost_app_pid();
-    if pid <= 0 {
-        return false;
-    }
-    unsafe {
-        let app_el = CfOwned(AXUIElementCreateApplication(pid));
-        if app_el.0.is_null() {
-            return false;
-        }
-        match ax_copy_attr(app_el.0 as AXUIElementRef, "AXFocusedUIElement") {
-            Err(K_AX_ERROR_NO_VALUE) => true,
-            Err(_) => false,
-            Ok(focused) => {
-                let el = focused.0 as AXUIElementRef;
-                let role = match ax_attr_string(el, "AXRole") {
-                    Some(r) => r,
-                    None => return false,
-                };
-                let editable = ax_attr_bool(el, "AXEditable").unwrap_or(false);
-                NON_TEXT_ROLES.contains(&role.as_str()) && !editable
-            }
-        }
-    }
+    probe_focused_target(&frontmost_app_name(), false, 0).no_text_target
 }
 
 /// Read up to `chars` of text immediately before the caret in the focused editable field.
+#[allow(dead_code)]
 pub fn caret_context(chars: usize) -> Option<String> {
-    let pid = frontmost_app_pid();
-    if pid <= 0 {
-        return None;
-    }
-    unsafe {
-        let app_el = CfOwned(AXUIElementCreateApplication(pid));
-        if app_el.0.is_null() {
-            return None;
-        }
-        let focused = ax_copy_attr(app_el.0 as AXUIElementRef, "AXFocusedUIElement").ok()?;
-        let el = focused.0 as AXUIElementRef;
-        let role = ax_attr_string(el, "AXRole")?;
-        if !EDITABLE_ROLES.contains(&role.as_str()) {
-            return None;
-        }
-        let rng = ax_attr_range(el, "AXSelectedTextRange")?;
-        let val = ax_attr_string(el, "AXValue")?;
-        // AXSelectedTextRange is UTF-16 code unit offset; convert carefully.
-        let utf16_loc = rng.location.max(0) as usize;
-        let mut byte_idx = 0usize;
-        let mut seen_u16 = 0usize;
-        for ch in val.chars() {
-            if seen_u16 >= utf16_loc {
-                break;
-            }
-            seen_u16 += ch.len_utf16();
-            byte_idx += ch.len_utf8();
-        }
-        let prefix = &val[..byte_idx];
-        let start = prefix
-            .char_indices()
-            .rev()
-            .nth(chars.saturating_sub(1))
-            .map(|(i, _)| i)
-            .unwrap_or(0);
-        Some(prefix[start..].to_string())
-    }
+    probe_focused_target("", false, chars).before
 }
 
 #[derive(Debug, Clone, Default)]
@@ -325,7 +466,7 @@ pub fn gather_context(cfg: &ContextConfig, known_terms: &[String]) -> ScreenCont
     let pid = frontmost_app_pid();
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
-        .name("ff-ax-ctx".into())
+        .name("cadent-ax-ctx".into())
         .spawn(move || {
             let (field, title) = read_field_and_title(pid);
             let _ = tx.send((field, title));

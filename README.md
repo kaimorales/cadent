@@ -114,7 +114,7 @@ Measured on an **Apple M5 Pro (48 GB)** running macOS 27.2 and Homebrew `llama.c
 ## Features
 
 - **Flexible trigger keys and modes** — switch live from the menu bar between **Push to talk** (hold key to speak; double-tap to latch hands-free) and **Toggle** (mute/unmute style: press once to start, press again to stop). Pick any modifier, function key, or click **Record custom key…** to bind any shortcut or mouse button.
-- **Direct text insertion** — writes straight into the focused input via macOS Accessibility (`AXSelectedText`) with automatic multi-type clipboard fallback and restore.
+- **Instant auto-paste and clipboard fallback** — replaces selected text or inserts at the caret in ~0.5–1.5 ms via direct `AXSelectedText` (native controls) or zero-sleep `Cmd+V` with background clipboard pre-snapshotting (browsers, Electron, terminals). If no text field is focused, the transcript copies automatically to your clipboard.
 - **Minimal native HUD** — flat 4px warm-dark AppKit HUD with live RMS audio bars, elapsed time, and directional transcribing state.
 - **16 GB Mac friendly** — automatic idle LLM unload frees unified memory after inactivity.
 - **Hot-reloadable `config.toml`** — copy [`config.example.toml`](config.example.toml) to `~/Library/Application Support/cadent/config.toml` (or `./config.toml`) and click **Menu Bar → Reload config** to change ASR engines (`nemotron-ane`, `nemotron`, `parakeet`, `parakeet-eou`, `apple`), GGUF models, writing style (`formal`, `casual`, `very_casual`), custom dictionary spellings, and voice snippets.
