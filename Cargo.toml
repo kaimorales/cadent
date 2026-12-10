@@ -1,0 +1,36 @@
+[package]
+name = "cadent"
+version = "0.1.0"
+edition = "2024"
+authors = ["Kai Morales"]
+license = "MIT"
+repository = "https://github.com/kaimorales/cadent"
+description = "100% local, low-latency macOS push-to-talk dictation in Rust + C++/Metal (zero Swift)"
+
+[dependencies]
+aho-corasick = "1"
+anyhow = "1"
+chrono = { version = "0.4", features = ["clock"] }
+cpal = "0.15"
+crossbeam-channel = "0.5"
+dirs = "5"
+hound = "3.5"
+libc = "0.2"
+parakeet-rs = "0.4"
+regex = "1"
+ringbuf = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

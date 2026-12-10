@@ -1,0 +1,11 @@
+/target
+/models
+/bench_audio
+*.wav
+*.aiff
+*.gguf
+*.onnx
+*.bin
+.DS_Store
+Cadent.app/
+config.local.toml

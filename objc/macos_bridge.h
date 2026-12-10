@@ -1,0 +1,122 @@
+#ifndef CADENT_MACOS_BRIDGE_H
+#define CADENT_MACOS_BRIDGE_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- General / AppKit RunLoop ---- */
+void ff_app_init(void);
+void ff_app_run(void);
+void ff_app_stop(void);
+void ff_dispatch_main(void (*fn)(void *), void *ctx);
+void ff_free_str(char *s);
+
+/* ---- Frontmost App & Full Multi-Type Clipboard ---- */
+char *ff_frontmost_app_name(void);
+int32_t ff_frontmost_app_pid(void);
+
+typedef struct FFClipboardSnapshot FFClipboardSnapshot;
+FFClipboardSnapshot *ff_clipboard_snapshot(void);
+int64_t ff_clipboard_write_text(const char *utf8);
+int64_t ff_clipboard_change_count(void);
+char *ff_clipboard_read_text(void);
+void ff_clipboard_restore(FFClipboardSnapshot *snap, int64_t expected_change_count);
+void ff_clipboard_free(FFClipboardSnapshot *snap);
+
+/* ---- Menu Bar ---- */
+typedef struct {
+    void (*on_toggle_listening)(void);
+    void (*on_toggle_llm)(void);
+    void (*on_pick_asr)(const char *name);
+    void (*on_pick_position)(int32_t pos);
+    void (*on_copy_last)(void);
+    void (*on_edit_config)(void);
+    void (*on_reload_config)(void);
+    void (*on_quit)(void);
+} FFMenuCallbacks;
+
+/* state: 0=idle, 1=recording, 2=latched, 3=working, 4=paused, 5=error */
+void ff_menubar_init(const FFMenuCallbacks *cbs);
+void ff_menubar_update(int32_t state,
+                       const char *status_text,
+                       int32_t listening,
+                       int32_t llm_enabled,
+                       const char *asr_name,
+                       int32_t position,
+                       const char *stats_line);
+
+/* ---- Floating Pill Overlay ---- */
+/* pos: 0=bottom, 1=left, 2=right */
+void ff_overlay_init(void (*on_stop)(void),
+                     void (*on_cancel)(void),
+                     void (*on_copy)(const char *text));
+void ff_overlay_set_position(int32_t pos);
+void ff_overlay_push_level(float rms);
+void ff_overlay_show_recording(void);
+void ff_overlay_show_latched(void);
+void ff_overlay_show_working(void);
+void ff_overlay_show_toast(const char *title, const char *subtitle, double seconds);
+void ff_overlay_show_card(const char *text);
+void ff_overlay_hide(void);
+
+/* ---- In-Process Apple On-Device Speech (SFSpeechRecognizer) ---- */
+typedef struct FFSpeechEngine FFSpeechEngine;
+
+/* status: 0=ok, 1=silent, 2=failed */
+typedef struct {
+    char *text;
+    double finalize_ms;
+    int32_t status;
+    int32_t resets;
+    char *error;
+} FFSpeechResult;
+
+FFSpeechEngine *ff_speech_create(const char *locale);
+void ff_speech_destroy(FFSpeechEngine *eng);
+/* returns: 1=authorized+onDevice, 0=notDetermined, -1=denied/restricted, -2=unsupported */
+int32_t ff_speech_auth_status(FFSpeechEngine *eng);
+int32_t ff_speech_request_auth(void);
+double ff_speech_warmup(FFSpeechEngine *eng);
+
+/* Streaming session: await_context=1 queues audio briefly until ff_speech_apply_context or 80ms */
+int32_t ff_speech_start_session(FFSpeechEngine *eng,
+                                int32_t sample_rate,
+                                const char *const *context_strings,
+                                int32_t context_count,
+                                int32_t await_context);
+void ff_speech_apply_context(FFSpeechEngine *eng,
+                             const char *const *context_strings,
+                             int32_t context_count);
+void ff_speech_push_pcm_f32(FFSpeechEngine *eng, const float *samples, int32_t count);
+char *ff_speech_get_partial(FFSpeechEngine *eng);
+FFSpeechResult ff_speech_stop_session(FFSpeechEngine *eng, double timeout_s);
+void ff_speech_cancel_session(FFSpeechEngine *eng);
+
+/* Batch transcription of in-memory 16kHz/N-Hz float32 PCM (for benchmarks & fallback) */
+FFSpeechResult ff_speech_transcribe_pcm_f32(FFSpeechEngine *eng,
+                                            const float *samples,
+                                            int32_t count,
+                                            int32_t sample_rate,
+                                            const char *const *context_strings,
+                                            int32_t context_count,
+                                            double timeout_s);
+void ff_speech_result_free(FFSpeechResult *res);
+
+/* ---- Native CoreML / Apple Neural Engine Nemotron 0.6B INT8 Streaming ASR ---- */
+typedef struct FFCoreMLNemotron FFCoreMLNemotron;
+FFCoreMLNemotron *ff_coreml_nemotron_create(const char *model_dir);
+void ff_coreml_nemotron_destroy(FFCoreMLNemotron *eng);
+void ff_coreml_nemotron_reset(FFCoreMLNemotron *eng);
+void ff_coreml_nemotron_push_pcm(FFCoreMLNemotron *eng, const float *samples, int32_t count);
+char *ff_coreml_nemotron_get_partial(FFCoreMLNemotron *eng);
+char *ff_coreml_nemotron_finish(FFCoreMLNemotron *eng, double *finalize_ms_out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* CADENT_MACOS_BRIDGE_H */

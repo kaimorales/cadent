@@ -1,0 +1,100 @@
+# Cadent configuration (copy to ~/Library/Application Support/cadent/config.toml
+# or keep ./config.toml in the repo directory). Reload live via Menu Bar -> Reload Config.
+
+[hotkey]
+# Push-to-talk hold keys (double-tap within double_tap_ms latches hands-free recording).
+# Supported: fn, ralt, lalt, rcmd, lcmd, rctrl, lctrl, rshift, lshift, caps, f1..f20
+triggers = ["fn", "ralt"]
+# Optional press-once toggle triggers (e.g. ["f18"])
+toggle_triggers = []
+min_duration_ms = 200
+double_tap_ms = 380
+hardware_only = false
+
+[audio]
+# Empty = default macOS CoreAudio input device
+device_name = ""
+sample_rate = 16000
+max_seconds = 300
+# Keep CoreAudio mic warm between presses so hotkey -> capture is 0 ms
+keep_warm_seconds = 30.0
+# Capture audio spoken just before the key fully bottoms out
+preroll_ms = 300
+
+[asr]
+# Supported streaming ASR backends (measured on Apple M5 Pro, LibriSpeech 400-utt subset):
+#   "nemotron-ane" -> CoreML INT8 (CPUAndNeuralEngine, ~607 MB on disk, 4.23% clean / 9.92% other WER, 15ms p99 tail)
+#   "nemotron"     -> ONNX CPU 6-thread INT8 (560ms chunks, ~891 MB, 2.25% clean / 5.57% other WER, 32ms median tail)
+#   "parakeet"     -> Parakeet TDT 0.6B v3 INT8 (~670 MB, 6.25% clean / 6.50% other WER, VAD clause streaming)
+#   "parakeet-eou" -> Parakeet Realtime EOU 120M INT8 (~138 MB, 5.79% clean / 15.82% other WER, 29ms tail)
+#   "apple"        -> In-process macOS SFSpeechRecognizer (0 MB weights, requires Cadent.app)
+engine = "nemotron-ane"
+locale = "en-US"
+coreml_nemotron_dir = "nemotron-coreml-int8"
+nemotron_model_dir = "nemotron-speech-streaming-en-0.6b-int8"
+parakeet_model_dir = "parakeet-tdt-0.6b-v3-int8"
+eou_model_dir = "parakeet-realtime-eou-120m-int8"
+vad_clause_streaming = true
+vad_pause_ms = 240
+vad_energy_threshold = 0.012
+# Benchmarked global optimum for ONNX Runtime on Apple Silicon
+threads = 6
+
+[llm]
+enabled = true
+# Recommended local GGUF models (dense GQA Transformers support speculative KV rollback):
+#   "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf" -> ~935 MiB tensors (recommended balance)
+#   "Qwen2.5-1.5B-Instruct-Q8_0.gguf"   -> ~1,565 MiB tensors (higher precision, fast on long batched edits)
+#   "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" -> ~463 MiB tensors (lightweight turbo option)
+#   "Qwen2.5-3B-Instruct-Q4_K_M.gguf"   -> ~1.83 GiB tensors (heavier option)
+model_path = "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"
+# "auto" = Smart Gate (skips LLM on clean short commands)
+# "always" = run pipelined LLM on every utterance >= min_words
+mode = "auto"
+min_words = 5
+max_words = 400
+n_ctx = 2048
+threads = 6
+use_mlock = false
+# Keep system prompt + few-shot examples pinned in Metal KV cache (~1.4ms prefill)
+kv_cache_pin = true
+# Exact ggml-metal power-of-2 batch=8 sweet spot (7 draft + 1 cur = 8)
+spec_draft_max = 7
+disable_thinking = true
+# Unload Metal LLM after 10 minutes idle to keep 16GB MacBook Air RAM free
+idle_unload_s = 600
+sanity_min_ratio = 0.35
+sanity_max_ratio = 1.65
+sanity_min_overlap = 0.40
+
+[style]
+# "formal" | "casual" | "very_casual"
+preset = "formal"
+# Optional extra style instruction (leave empty for default clean dictation)
+rules = ""
+
+[context]
+enabled = true
+timeout_ms = 40
+apps_denied = ["1Password", "Keychain Access", "Terminal", "Ghostty", "iTerm2"]
+
+[output]
+# Direct AXSelectedText insertion (~1-3ms, zero clipboard touch) with multi-type Cmd+V fallback
+prefer_ax_insert = true
+restore_clipboard = true
+trailing_space = true
+scrub_unicode = true
+voice_commands = true
+
+[overlay]
+# "bottom" | "left" | "right"
+position = "bottom"
+
+# Single-pass Aho-Corasick custom dictionary (also injected into LLM spellings)
+[[dictionary]]
+from = "cadence"
+to = "Cadent"
+
+# Voice snippets (spoken phrase -> expanded text)
+[snippets]
+# "my booking link" = "https://cal.com/example"
