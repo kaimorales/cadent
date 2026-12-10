@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="444" viewBox="0 0 900 444" role="img" aria-label="Apple Silicon Hardware Findings: Metal Dispatch Cliff and ANE Isolation">
+  <defs>
+    <linearGradient id="gradGreen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2ea043"/>
+      <stop offset="100%" stop-color="#3fb950"/>
+    </linearGradient>
+    <linearGradient id="gradRed" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#da3633"/>
+      <stop offset="100%" stop-color="#f85149"/>
+    </linearGradient>
+    <linearGradient id="gradGreenV" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#238636"/>
+      <stop offset="100%" stop-color="#3fb950"/>
+    </linearGradient>
+    <linearGradient id="gradRedV" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#b62324"/>
+      <stop offset="100%" stop-color="#f85149"/>
+    </linearGradient>
+    <linearGradient id="gradBlueV" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#1f6feb"/>
+      <stop offset="100%" stop-color="#58a6ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="899" height="443" rx="14" fill="#0d1117" stroke="#263040" stroke-width="1"/>
+  <text x="32.0" y="42.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" text-anchor="start">Why Cadent Is Fast on Apple Silicon</text>
+  <text x="32.0" y="65.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start">Reproducible profiling via tools/profile_metal_256.cpp &amp; tools/bench_contention.mm (Apple M5 Pro, llama.cpp 12977)</text>
+  <rect x="32" y="90" width="484" height="314" rx="10" fill="#131922" stroke="#263040" stroke-width="1"/>
+  <text x="48.0" y="116.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" text-anchor="start">1. ggml-metal Batch Dispatch Cliff (Qwen2.5-1.5B)</text>
+  <text x="48.0" y="133.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start">Single forward pass latency (ms) vs. batch size B</text>
+  <rect x="293.3" y="156" width="50.1" height="204" fill="#f85149" fill-opacity="0.11"/>
+  <line x1="293.3" y1="156" x2="293.3" y2="360" stroke="#f85149" stroke-opacity="0.45" stroke-dasharray="3,3"/>
+  <line x1="343.4" y1="156" x2="343.4" y2="360" stroke="#f85149" stroke-opacity="0.45" stroke-dasharray="3,3"/>
+  <line x1="86" y1="360.0" x2="496" y2="360.0" stroke="#1e2736" stroke-width="1"/>
+  <text x="78.0" y="363.5" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="end">0ms</text>
+  <line x1="86" y1="310.6" x2="496" y2="310.6" stroke="#1e2736" stroke-width="1"/>
+  <text x="78.0" y="314.1" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="end">15ms</text>
+  <line x1="86" y1="261.3" x2="496" y2="261.3" stroke="#1e2736" stroke-width="1"/>
+  <text x="78.0" y="264.8" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="end">30ms</text>
+  <line x1="86" y1="211.9" x2="496" y2="211.9" stroke="#1e2736" stroke-width="1"/>
+  <text x="78.0" y="215.4" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="end">45ms</text>
+  <line x1="86" y1="162.6" x2="496" y2="162.6" stroke="#1e2736" stroke-width="1"/>
+  <text x="78.0" y="166.1" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="end">60ms</text>
+  <line x1="86.0" y1="360" x2="86.0" y2="364" stroke="#263040" stroke-width="1"/>
+  <text x="86.0" y="377.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">1</text>
+  <line x1="188.5" y1="360" x2="188.5" y2="364" stroke="#263040" stroke-width="1"/>
+  <text x="188.5" y="377.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">4</text>
+  <line x1="239.8" y1="360" x2="239.8" y2="364" stroke="#263040" stroke-width="1"/>
+  <text x="239.8" y="377.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">8</text>
+  <line x1="291.0" y1="360" x2="291.0" y2="364" stroke="#263040" stroke-width="1"/>
+  <text x="291.0" y="377.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">16</text>
+  <line x1="342.2" y1="360" x2="342.2" y2="364" stroke="#263040" stroke-width="1"/>
+  <text x="342.2" y="377.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">32</text>
+  <line x1="393.5" y1="360" x2="393.5" y2="364" stroke="#263040" stroke-width="1"/>
+  <text x="393.5" y="377.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">64</text>
+  <line x1="444.8" y1="360" x2="444.8" y2="364" stroke="#263040" stroke-width="1"/>
+  <text x="444.8" y="377.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">128</text>
+  <line x1="496.0" y1="360" x2="496.0" y2="364" stroke="#263040" stroke-width="1"/>
+  <text x="496.0" y="377.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">256</text>
+  <text x="291.0" y="393.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" text-anchor="middle">Batch size B (log2 scale)</text>
+  <path d="M 86.0 343.3 L 188.5 337.7 L 239.8 336.0 L 269.7 324.0 L 291.0 321.0 L 295.5 267.1 L 321.0 268.0 L 342.2 266.9 L 372.2 262.1 L 393.5 255.6 L 423.5 248.7 L 444.8 244.9 L 461.2 201.0 L 474.7 193.5 L 496.0 182.1" fill="none" stroke="#3fb950" stroke-width="2.4" stroke-linejoin="round"/>
+  <circle cx="86.0" cy="343.3" r="3.2" fill="#3fb950" stroke="#131922" stroke-width="1.2"/>
+  <circle cx="291.0" cy="321.0" r="3.2" fill="#3fb950" stroke="#131922" stroke-width="1.2"/>
+  <circle cx="295.5" cy="267.1" r="3.2" fill="#3fb950" stroke="#131922" stroke-width="1.2"/>
+  <circle cx="444.8" cy="244.9" r="3.2" fill="#3fb950" stroke="#131922" stroke-width="1.2"/>
+  <circle cx="461.2" cy="201.0" r="3.2" fill="#3fb950" stroke="#131922" stroke-width="1.2"/>
+  <circle cx="496.0" cy="182.1" r="3.2" fill="#3fb950" stroke="#131922" stroke-width="1.2"/>
+  <path d="M 86.0 334.0 L 188.5 330.9 L 239.8 328.8 L 269.7 321.8 L 291.0 319.2 L 295.5 268.0 L 321.0 268.6 L 342.2 266.7 L 372.2 262.1 L 393.5 257.5 L 423.5 251.8 L 444.8 243.6 L 461.2 205.1 L 474.7 202.8 L 496.0 188.9" fill="none" stroke="#58a6ff" stroke-width="2.0" stroke-linejoin="round"/>
+  <path d="M 86.0 342.8 L 188.5 339.2 L 239.8 337.6 L 269.7 324.5 L 291.0 321.6 L 295.5 270.7 L 321.0 273.8 L 342.2 272.9 L 372.2 267.8 L 393.5 259.4 L 423.5 252.0 L 444.8 245.5 L 461.2 205.0 L 474.7 203.8 L 496.0 194.7" fill="none" stroke="#bc8cff" stroke-width="1.8" stroke-linejoin="round"/>
+  <rect x="98.0" y="210.3" width="148.0" height="22.0" rx="11.0" fill="#321618" stroke="#da3633" stroke-width="1"/>
+  <text x="172.0" y="225.0" fill="#ff7b72" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" text-anchor="middle">+138% cliff: B=16→17</text>
+  <line x1="246.0" y1="223.5" x2="294.6" y2="264.6" stroke="#ff7b72" stroke-width="1.2" stroke-dasharray="2,2"/>
+  <text x="318.3" y="170.0" fill="#ff7b72" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="600" text-anchor="middle">Avoided</text>
+  <text x="393.5" y="289.3" fill="#39d0d8" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" text-anchor="middle">Flat plateau:</text>
+  <text x="393.5" y="307.4" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" text-anchor="middle">+111 tok for +6.7ms</text>
+  <text x="456.5" y="177.4" fill="#d29922" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" font-weight="600" text-anchor="end">+38% step</text>
+  <line x1="92" y1="166.5" x2="104" y2="166.5" stroke="#3fb950" stroke-width="2.4"/>
+  <text x="108.0" y="170.0" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="600" text-anchor="start">Q4_K_M</text>
+  <line x1="154" y1="166.5" x2="166" y2="166.5" stroke="#58a6ff" stroke-width="2.4"/>
+  <text x="170.0" y="170.0" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="600" text-anchor="start">Q8_0</text>
+  <line x1="216" y1="166.5" x2="228" y2="166.5" stroke="#bc8cff" stroke-width="2.4"/>
+  <text x="232.0" y="170.0" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="600" text-anchor="start">Q4_0</text>
+  <rect x="532" y="90" width="336" height="314" rx="10" fill="#131922" stroke="#263040" stroke-width="1"/>
+  <text x="548.0" y="116.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" text-anchor="start">2. Disjoint ANE vs. GPU Contention</text>
+  <text x="548.0" y="133.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start">Slowdown (%) when ASR + LLM run together</text>
+  <rect x="548" y="146" width="10" height="10" rx="2.5" fill="#f85149"/>
+  <text x="562.0" y="155.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="500" text-anchor="start">CPUAndGPU</text>
+  <rect x="664" y="146" width="10" height="10" rx="2.5" fill="#3fb950"/>
+  <text x="678.0" y="155.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="500" text-anchor="start">CPUAndNeuralEngine (Cadent)</text>
+  <text x="548.0" y="186.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" text-anchor="start">ASR Chunk Latency</text>
+  <text x="852.0" y="186.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="400" text-anchor="end">16.4→29.7ms vs 10.3→11.0ms</text>
+  <rect x="548" y="194" width="219.7" height="15" rx="4" fill="url(#gradRed)"/>
+  <text x="774.7" y="205.5" fill="#ff7b72" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">+81.5%</text>
+  <rect x="548" y="213" width="19.4" height="15" rx="4" fill="url(#gradGreen)"/>
+  <text x="574.4" y="224.5" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">+7.2%</text>
+  <text x="548.0" y="254.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" text-anchor="start">Metal LLM (B=16)</text>
+  <text x="852.0" y="254.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="400" text-anchor="end">12.8→15.0ms vs 12.8→13.6ms</text>
+  <rect x="548" y="262" width="47.7" height="15" rx="4" fill="url(#gradRed)"/>
+  <text x="602.7" y="273.5" fill="#ff7b72" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">+17.7%</text>
+  <rect x="548" y="281" width="17.0" height="15" rx="4" fill="url(#gradGreen)"/>
+  <text x="572.0" y="292.5" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">+6.3%</text>
+  <text x="548.0" y="322.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" text-anchor="start">Metal LLM (B=64)</text>
+  <text x="852.0" y="322.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="400" text-anchor="end">31.5→36.6ms vs 31.5→32.4ms</text>
+  <rect x="548" y="330" width="44.2" height="15" rx="4" fill="url(#gradRed)"/>
+  <text x="599.2" y="341.5" fill="#ff7b72" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">+16.4%</text>
+  <rect x="548" y="349" width="8.0" height="15" rx="4" fill="url(#gradGreen)"/>
+  <text x="563.0" y="360.5" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">+2.8%</text>
+  <text x="32.0" y="430.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start">Left: 1.5B models at 300-token KV prefix (5 runs median). Right: N=20 concurrent vs. isolated trials on M5 Pro.</text>
+</svg>

@@ -5,7 +5,7 @@ edition = "2024"
 authors = ["Kai Morales"]
 license = "MIT"
 repository = "https://github.com/kaimorales/cadent"
-description = "100% local, low-latency macOS push-to-talk dictation in Rust + C++/Metal (zero Swift)"
+description = "An ultrafast, 100% local dictation tool for Mac"
 
 [dependencies]
 aho-corasick = "1"
