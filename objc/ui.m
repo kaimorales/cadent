@@ -842,18 +842,20 @@ static FFMenuController *g_menu = nil;
     _triggerParent = [[NSMenuItem alloc] initWithTitle:@"Trigger key: Fn" action:nil keyEquivalent:@""];
     NSMenu *trigSub = [[NSMenu alloc] initWithTitle:@"Trigger key"];
     NSArray<NSArray<NSString *> *> *presets = @[
-        @[@"fn",     @"Fn"],
-        @[@"ralt",   @"Right Option"],
-        @[@"lalt",   @"Left Option"],
-        @[@"rcmd",   @"Right Command"],
-        @[@"lcmd",   @"Left Command"],
-        @[@"rctrl",  @"Right Control"],
-        @[@"lctrl",  @"Left Control"],
-        @[@"rshift", @"Right Shift"],
-        @[@"lshift", @"Left Shift"],
-        @[@"caps",   @"Caps Lock"],
-        @[@"f18",    @"F18"],
-        @[@"f19",    @"F19"],
+        @[@"opt+space",  @"Option + Space"],
+        @[@"ctrl+space", @"Control + Space"],
+        @[@"fn",         @"Fn"],
+        @[@"ralt",       @"Right Option"],
+        @[@"lalt",       @"Left Option"],
+        @[@"rcmd",       @"Right Command"],
+        @[@"lcmd",       @"Left Command"],
+        @[@"rctrl",      @"Right Control"],
+        @[@"lctrl",      @"Left Control"],
+        @[@"rshift",     @"Right Shift"],
+        @[@"lshift",     @"Left Shift"],
+        @[@"caps",       @"Caps Lock"],
+        @[@"f18",        @"F18"],
+        @[@"f19",        @"F19"],
     ];
     NSMutableArray<NSMenuItem *> *trigArr = [NSMutableArray array];
     for (NSArray<NSString *> *pair in presets) {

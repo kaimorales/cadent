@@ -74,6 +74,15 @@ unsafe extern "C" {
     pub fn ff_accessibility_trusted(prompt: i32) -> i32;
     pub fn ff_open_accessibility_settings();
 
+    // Native Carbon + NSEvent zero-permission hotkey layer
+    pub fn ff_hotkeys_init(
+        on_carbon_hk: Option<extern "C" fn(i32, i32, u64)>,
+        on_flags_changed: Option<extern "C" fn(i32, u64)>,
+    );
+    pub fn ff_hotkeys_set_flags_monitor_enabled(enabled: i32);
+    pub fn ff_hotkeys_clear_carbon();
+    pub fn ff_hotkeys_register_carbon(keycode: i32, cg_flags: u64);
+
     // Frontmost app & full multi-type clipboard
     pub fn ff_frontmost_app_name() -> *mut c_char;
     pub fn ff_frontmost_app_pid() -> i32;

@@ -172,17 +172,40 @@ fn cmd_once(cfg: &Config, wav_path: &PathBuf) -> Result<()> {
     Ok(())
 }
 
-fn main() -> Result<()> {
+fn init_logging(to_file: bool) {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("cadent=info,ort=warn,parakeet_rs=warn"));
+    if to_file {
+        let dir = config::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let log_path = dir.join("cadent.log");
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&log_path)
+        {
+            tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_target(false)
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(file))
+                .init();
+            return;
+        }
+    }
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("cadent=info,ort=warn,parakeet_rs=warn")),
-        )
+        .with_env_filter(filter)
         .with_target(false)
         .init();
+}
 
+fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(|s| s.as_str()).unwrap_or("run");
+    // When launched via Finder / `open Cadent.app` (not attached to a TTY), write to cadent.log
+    let is_tty = unsafe { libc::isatty(libc::STDERR_FILENO) != 0 };
+    init_logging(cmd == "run" && !is_tty);
 
     let (cfg, cfg_path) = Config::load_or_create()?;
 

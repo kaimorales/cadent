@@ -8,6 +8,7 @@ fn main() {
     println!("cargo:rerun-if-changed=objc/speech.m");
     println!("cargo:rerun-if-changed=objc/clipboard.m");
     println!("cargo:rerun-if-changed=objc/coreml_asr.m");
+    println!("cargo:rerun-if-changed=objc/hotkeys.m");
     println!("cargo:rerun-if-changed=csrc/llm_engine.h");
     println!("cargo:rerun-if-changed=csrc/llm_engine.cpp");
 
@@ -17,6 +18,7 @@ fn main() {
         .file("objc/speech.m")
         .file("objc/clipboard.m")
         .file("objc/coreml_asr.m")
+        .file("objc/hotkeys.m")
         .include("objc")
         .flag("-fobjc-arc")
         .flag("-O3")
@@ -61,6 +63,7 @@ fn main() {
     // 3. macOS system frameworks (zero Swift!)
     for fw in [
         "Cocoa",
+        "Carbon",
         "CoreGraphics",
         "CoreFoundation",
         "ApplicationServices",

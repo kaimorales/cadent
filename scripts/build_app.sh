@@ -60,8 +60,17 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
 </plist>
 EOF
 
-echo "==> Ad-hoc codesigning $APP..."
-codesign --force --deep --sign - "$APP"
+SIGN_ID="${CADENT_CODESIGN_ID:-}"
+if [[ -z "$SIGN_ID" ]]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Cadent Dev|Apple Development/{print $2; exit}' || true)"
+fi
+if [[ -n "$SIGN_ID" ]]; then
+  echo "==> Codesigning $APP with \"$SIGN_ID\"..."
+  codesign --force --deep --sign "$SIGN_ID" "$APP"
+else
+  echo "==> Ad-hoc codesigning $APP..."
+  codesign --force --deep --sign - "$APP"
+fi
 
 echo "Built $APP ($(du -sh "$APP" | awk '{print $1}'))"
 echo "Launch with: open \"$APP\""

@@ -1,14 +1,23 @@
-//! Pure C CoreGraphics CGEventTap hotkey listener.
+//! Multi-layer macOS global hotkey engine (zero Swift, zero zombie taps).
 //!
-//! Runs on the main NSRunLoop thread and NEVER blocks, NEVER locks a heavy mutex,
-//! and NEVER touches CoreAudio or I/O. Every callback completes in microseconds and
-//! dispatches events over a lock-free channel to the single-owner engine actor.
+//! 1. Carbon RegisterEventHotKey (HIToolbox) for non-modifier keys & shortcuts (F1..F20,
+//!    Option+Space, Control+Space, etc.) — fires both press and release globally with
+//!    ZERO Accessibility and ZERO Input Monitoring permissions.
+//! 2. NSEvent Global + Local FlagsChanged monitor for modifier keys (Fn, Right Option, etc.)
+//!    whenever CGEventTap is not attached.
+//! 3. CoreGraphics CGEventTap(Default) attached ONLY when AXIsProcessTrusted() is true
+//!    (never falls back to a zombie ListenOnly tap), adding Escape-to-cancel, mouse triggers,
+//!    and full custom key recording.
 
 use crate::config::HotkeyConfig;
+use crate::ffi::{
+    ff_accessibility_trusted, ff_hotkeys_clear_carbon, ff_hotkeys_init,
+    ff_hotkeys_register_carbon, ff_hotkeys_set_flags_monitor_enabled,
+};
 use crossbeam_channel::Sender;
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
@@ -27,7 +36,6 @@ type CGEventType = u32;
 const K_CG_SESSION_EVENT_TAP: u32 = 1;
 const K_CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
 const K_CG_EVENT_TAP_OPTION_DEFAULT: u32 = 0;
-const K_CG_EVENT_TAP_OPTION_LISTEN_ONLY: u32 = 1;
 
 const K_CG_EVENT_KEY_DOWN: CGEventType = 10;
 const K_CG_EVENT_KEY_UP: CGEventType = 11;
@@ -251,6 +259,8 @@ pub fn parse_trigger(spec: &str) -> Option<Trigger> {
         "lshift" | "lshift_hold" => Some(Trigger::ModLShift),
         "caps" | "capslock" => Some(Trigger::ModCaps),
         "space" => Some(Trigger::Key(KEY_SPACE, 0)),
+        "opt+space" | "option+space" | "alt+space" => Some(Trigger::Key(KEY_SPACE, FLAG_ALT)),
+        "ctrl+space" | "control+space" => Some(Trigger::Key(KEY_SPACE, FLAG_CTRL)),
         _ if fkey_code(&s).is_some() => Some(Trigger::Key(fkey_code(&s)?, 0)),
         _ if s.starts_with("mouse:") => s[6..].parse::<i64>().ok().map(Trigger::Mouse),
         _ if s.starts_with("key:") => {
@@ -447,7 +457,6 @@ impl TriggerConfigCompiled {
                 None => warn!("ignoring unknown trigger: {t}"),
             }
         }
-        // Also ensure keys listed only in toggle_triggers are registered
         for t in &cfg.toggle_triggers {
             if let Some(tr) = parse_trigger(t) {
                 add_trigger(tr, true);
@@ -483,6 +492,9 @@ struct TapState {
     pending_capture_mod: Option<&'static str>,
 }
 
+/// Main-thread-owned pointer to the active TapState for Carbon / NSEvent callbacks.
+static MAIN_STATE_PTR: AtomicPtr<TapState> = AtomicPtr::new(std::ptr::null_mut());
+
 impl TapState {
     fn sync_external_latch(&mut self) {
         if self.external_cancel_latch.swap(false, Ordering::AcqRel) {
@@ -501,11 +513,13 @@ impl TapState {
                 }
             }
             self.latched = false;
+            info!("hotkey: toggle stop");
             let _ = self.tx.try_send(HotkeyEvent::LatchStop);
             return;
         }
         self.latched = true;
         self.latched_at = Some(Instant::now());
+        info!("hotkey: toggle start");
         let _ = self.tx.try_send(HotkeyEvent::Press);
         let _ = self.tx.try_send(HotkeyEvent::Latch);
     }
@@ -521,11 +535,13 @@ impl TapState {
             }
             self.latched = false;
             self.swallow_release = true;
+            info!("hotkey: latch stop");
             let _ = self.tx.try_send(HotkeyEvent::LatchStop);
             return;
         }
         self.down = true;
         self.down_at = Some(Instant::now());
+        info!("hotkey: press");
         let _ = self.tx.try_send(HotkeyEvent::Press);
     }
 
@@ -543,6 +559,7 @@ impl TapState {
                     self.last_tap_at = None;
                     self.latched = true;
                     self.latched_at = Some(now);
+                    info!("hotkey: double-tap latch");
                     let _ = self.tx.try_send(HotkeyEvent::Latch);
                     return;
                 }
@@ -552,84 +569,149 @@ impl TapState {
             return;
         }
         self.last_tap_at = None;
+        info!("hotkey: release ({}ms)", held.as_millis());
         let _ = self.tx.try_send(HotkeyEvent::Release {
             held_ms: held.as_millis() as u64,
         });
     }
 
-    fn handle_capture(&mut self, etype: CGEventType, event: CGEventRef) -> bool {
-        if !self.capture_next_key.load(Ordering::Acquire) {
-            self.pending_capture_mod = None;
-            return false;
-        }
-        match etype {
-            K_CG_EVENT_KEY_DOWN => {
-                let repeat = unsafe {
-                    CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT)
-                } != 0;
-                if repeat {
-                    return true;
-                }
-                let keycode =
-                    unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
+    /// Unified modifier flags handler (shared by NSEvent FlagsChanged and CGEventTap).
+    fn handle_flags_changed(&mut self, keycode: i64, flags: u64) {
+        if self.capture_next_key.load(Ordering::Acquire) {
+            if keycode == KEY_CAPS {
                 self.pending_capture_mod = None;
                 self.capture_next_key.store(false, Ordering::Release);
-                if keycode == KEY_ESCAPE {
-                    let _ = self.tx.try_send(HotkeyEvent::CaptureCancelled);
-                    return true;
-                }
-                let mods = (unsafe { CGEventGetFlags(event) }) & MOD_MASK;
-                let spec = if mods == 0 {
-                    if let Some(fk) = fkey_name(keycode) {
-                        fk.to_string()
-                    } else if keycode == KEY_SPACE {
-                        "space".to_string()
-                    } else {
-                        format!("key:{keycode}")
-                    }
-                } else {
-                    format!("key:{keycode}+{mods}")
-                };
-                let _ = self.tx.try_send(HotkeyEvent::Captured(spec));
-                true
+                let _ = self.tx.try_send(HotkeyEvent::Captured("caps".into()));
+                return;
             }
-            K_CG_EVENT_FLAGS_CHANGED => {
-                let flags = unsafe { CGEventGetFlags(event) };
-                let keycode =
-                    unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
-                if keycode == KEY_CAPS {
-                    self.pending_capture_mod = None;
-                    self.capture_next_key.store(false, Ordering::Release);
-                    let _ = self.tx.try_send(HotkeyEvent::Captured("caps".into()));
-                    return true;
-                }
-                if let Some((spec, mask)) = mod_spec_for_keycode(keycode, flags) {
-                    if (flags & mask) != 0 {
-                        self.pending_capture_mod = Some(spec);
-                    } else if let Some(pending) = self.pending_capture_mod.take() {
-                        self.capture_next_key.store(false, Ordering::Release);
-                        let _ = self.tx.try_send(HotkeyEvent::Captured(pending.into()));
-                    }
+            if let Some((spec, mask)) = mod_spec_for_keycode(keycode, flags) {
+                if (flags & mask) != 0 {
+                    self.pending_capture_mod = Some(spec);
                 } else if let Some(pending) = self.pending_capture_mod.take() {
-                    // Release of Fn on keyboards that report keycode 0 when releasing Fn
-                    if (flags & FLAG_FN) == 0 && pending == "fn" {
-                        self.capture_next_key.store(false, Ordering::Release);
-                        let _ = self.tx.try_send(HotkeyEvent::Captured("fn".into()));
+                    self.capture_next_key.store(false, Ordering::Release);
+                    let _ = self.tx.try_send(HotkeyEvent::Captured(pending.into()));
+                }
+            } else if let Some(pending) = self.pending_capture_mod.take() {
+                if (flags & FLAG_FN) == 0 && pending == "fn" {
+                    self.capture_next_key.store(false, Ordering::Release);
+                    let _ = self.tx.try_send(HotkeyEvent::Captured("fn".into()));
+                }
+            }
+            return;
+        }
+
+        self.sync_external_latch();
+        let cfg_guard = match self.cfg.try_read() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let min_dur = cfg_guard.min_duration;
+        let dbl_tap = cfg_guard.double_tap;
+
+        if let Some(idx) = self.active_mod_idx {
+            if let Some(m) = cfg_guard.mods.get(idx) {
+                let still_down = (flags & m.mask) != 0;
+                if !still_down {
+                    let is_toggle = m.is_toggle;
+                    self.active_mod_idx = None;
+                    drop(cfg_guard);
+                    if is_toggle {
+                        self.down = false;
+                    } else if self.down {
+                        self.on_release(min_dur, dbl_tap);
                     }
                 }
-                true
+                return;
+            } else {
+                self.active_mod_idx = None;
             }
-            K_CG_EVENT_OTHER_MOUSE_DOWN => {
-                let button =
-                    unsafe { CGEventGetIntegerValueField(event, K_CG_MOUSE_EVENT_BUTTON_NUMBER) };
-                self.pending_capture_mod = None;
-                self.capture_next_key.store(false, Ordering::Release);
-                let _ = self.tx.try_send(HotkeyEvent::Captured(format!("mouse:{button}")));
-                true
+        }
+
+        let mut matched: Option<(usize, bool, bool, bool)> = None;
+        for (idx, m) in cfg_guard.mods.iter().enumerate() {
+            if m.is_caps {
+                if keycode == KEY_CAPS {
+                    matched = Some((idx, (flags & FLAG_CAPS) != 0, m.is_toggle, true));
+                    break;
+                }
+                continue;
             }
-            _ => true,
+            if let Some(wk) = m.want_key {
+                if keycode == wk && (flags & m.mask) != 0 {
+                    matched = Some((idx, true, m.is_toggle, false));
+                    break;
+                }
+            } else if (keycode == KEY_FN || keycode == 0) && (flags & m.mask) != 0 {
+                matched = Some((idx, true, m.is_toggle, false));
+                break;
+            }
+        }
+        drop(cfg_guard);
+
+        if let Some((idx, is_down, is_toggle, is_caps)) = matched {
+            if is_caps && is_toggle {
+                self.on_toggle_press();
+            } else if is_caps {
+                if is_down && !self.down {
+                    self.on_press();
+                } else if !is_down && self.down {
+                    self.on_release(min_dur, dbl_tap);
+                }
+            } else if is_toggle {
+                self.active_mod_idx = Some(idx);
+                self.down = true;
+                self.on_toggle_press();
+            } else {
+                self.active_mod_idx = Some(idx);
+                self.on_press();
+            }
         }
     }
+
+    /// Carbon RegisterEventHotKey press/release callback (runs on main thread, zero permissions).
+    fn handle_carbon_hotkey(&mut self, pressed: bool, keycode: i64, flags: u64) {
+        if self.capture_next_key.load(Ordering::Acquire) {
+            return;
+        }
+        self.sync_external_latch();
+        let cfg_guard = match self.cfg.try_read() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let min_dur = cfg_guard.min_duration;
+        let dbl_tap = cfg_guard.double_tap;
+        let is_toggle =
+            cfg_guard.toggle_mode || cfg_guard.toggles.contains(&Trigger::Key(keycode, flags));
+        drop(cfg_guard);
+
+        if is_toggle {
+            if pressed {
+                self.on_toggle_press();
+            }
+        } else if pressed && !self.down {
+            self.on_press();
+        } else if !pressed && self.down {
+            self.on_release(min_dur, dbl_tap);
+        }
+    }
+}
+
+extern "C" fn on_carbon_hk(pressed: i32, keycode: i32, cg_flags: u64) {
+    let ptr = MAIN_STATE_PTR.load(Ordering::Acquire);
+    if ptr.is_null() {
+        return;
+    }
+    let state = unsafe { &mut *ptr };
+    state.handle_carbon_hotkey(pressed != 0, keycode as i64, cg_flags);
+}
+
+extern "C" fn on_nsevent_flags(keycode: i32, cg_flags: u64) {
+    let ptr = MAIN_STATE_PTR.load(Ordering::Acquire);
+    if ptr.is_null() {
+        return;
+    }
+    let state = unsafe { &mut *ptr };
+    state.handle_flags_changed(keycode as i64, cg_flags);
 }
 
 extern "C" fn tap_callback(
@@ -652,127 +734,91 @@ extern "C" fn tap_callback(
         return event;
     }
 
-    if state.handle_capture(etype, event) {
-        return event;
+    if state.capture_next_key.load(Ordering::Acquire) {
+        match etype {
+            K_CG_EVENT_KEY_DOWN => {
+                let repeat = unsafe {
+                    CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT)
+                } != 0;
+                if repeat {
+                    return event;
+                }
+                let keycode =
+                    unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
+                state.pending_capture_mod = None;
+                state.capture_next_key.store(false, Ordering::Release);
+                if keycode == KEY_ESCAPE {
+                    let _ = state.tx.try_send(HotkeyEvent::CaptureCancelled);
+                    return event;
+                }
+                let mods = (unsafe { CGEventGetFlags(event) }) & MOD_MASK;
+                let spec = if mods == 0 {
+                    if let Some(fk) = fkey_name(keycode) {
+                        fk.to_string()
+                    } else if keycode == KEY_SPACE {
+                        "space".to_string()
+                    } else {
+                        format!("key:{keycode}")
+                    }
+                } else {
+                    format!("key:{keycode}+{mods}")
+                };
+                let _ = state.tx.try_send(HotkeyEvent::Captured(spec));
+                return event;
+            }
+            K_CG_EVENT_FLAGS_CHANGED => {
+                let flags = unsafe { CGEventGetFlags(event) };
+                let keycode =
+                    unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
+                state.handle_flags_changed(keycode, flags);
+                return event;
+            }
+            K_CG_EVENT_OTHER_MOUSE_DOWN => {
+                let button =
+                    unsafe { CGEventGetIntegerValueField(event, K_CG_MOUSE_EVENT_BUTTON_NUMBER) };
+                state.pending_capture_mod = None;
+                state.capture_next_key.store(false, Ordering::Release);
+                let _ = state.tx.try_send(HotkeyEvent::Captured(format!("mouse:{button}")));
+                return event;
+            }
+            _ => return event,
+        }
     }
 
     state.sync_external_latch();
 
-    // Non-blocking read of trigger config (allows hot reload with zero main-thread stalls).
     let cfg_guard = match state.cfg.try_read() {
         Ok(g) => g,
         Err(_) => return event,
     };
-
     if cfg_guard.hardware_only {
         let pid = unsafe { CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_UNIX_PROCESS_ID) };
         if pid != 0 {
             return event;
         }
     }
-
     let min_dur = cfg_guard.min_duration;
     let dbl_tap = cfg_guard.double_tap;
 
     match etype {
         K_CG_EVENT_FLAGS_CHANGED => {
+            drop(cfg_guard);
             let flags = unsafe { CGEventGetFlags(event) };
             let keycode =
                 unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
-
-            if let Some(idx) = state.active_mod_idx {
-                if let Some(m) = cfg_guard.mods.get(idx) {
-                    let still_down = (flags & m.mask) != 0;
-                    if !still_down {
-                        let is_toggle = m.is_toggle;
-                        state.active_mod_idx = None;
-                        drop(cfg_guard);
-                        if is_toggle {
-                            state.down = false;
-                        } else if state.down {
-                            state.on_release(min_dur, dbl_tap);
-                        }
-                    }
-                    return event;
-                } else {
-                    state.active_mod_idx = None;
-                }
-            }
-
-            let mut matched: Option<(usize, bool, bool, bool)> = None;
-            for (idx, m) in cfg_guard.mods.iter().enumerate() {
-                if m.is_caps {
-                    if keycode == KEY_CAPS {
-                        matched = Some((idx, (flags & FLAG_CAPS) != 0, m.is_toggle, true));
-                        break;
-                    }
-                    continue;
-                }
-                if let Some(wk) = m.want_key {
-                    if keycode == wk && (flags & m.mask) != 0 {
-                        matched = Some((idx, true, m.is_toggle, false));
-                        break;
-                    }
-                } else if (keycode == KEY_FN || keycode == 0) && (flags & m.mask) != 0 {
-                    matched = Some((idx, true, m.is_toggle, false));
-                    break;
-                }
-            }
-            drop(cfg_guard);
-            if let Some((idx, is_down, is_toggle, is_caps)) = matched {
-                if is_caps && is_toggle {
-                    state.on_toggle_press();
-                } else if is_caps {
-                    if is_down && !state.down {
-                        state.on_press();
-                    } else if !is_down && state.down {
-                        state.on_release(min_dur, dbl_tap);
-                    }
-                } else if is_toggle {
-                    state.active_mod_idx = Some(idx);
-                    state.down = true;
-                    state.on_toggle_press();
-                } else {
-                    state.active_mod_idx = Some(idx);
-                    state.on_press();
-                }
-            }
+            state.handle_flags_changed(keycode, flags);
         }
-        K_CG_EVENT_KEY_DOWN | K_CG_EVENT_KEY_UP => {
+        K_CG_EVENT_KEY_DOWN => {
             let keycode =
                 unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
-            if etype == K_CG_EVENT_KEY_DOWN && keycode == KEY_ESCAPE && (state.down || state.latched)
-            {
+            if keycode == KEY_ESCAPE && (state.down || state.latched) {
                 drop(cfg_guard);
                 state.latched = false;
                 state.down = false;
+                state.active_mod_idx = None;
                 state.swallow_release = true;
+                info!("hotkey: escape cancel");
                 let _ = state.tx.try_send(HotkeyEvent::Cancel);
-                return event;
-            }
-
-            let flags = unsafe { CGEventGetFlags(event) };
-            let matched = cfg_guard
-                .keys
-                .iter()
-                .find(|&&(c, f)| c == keycode && (f == 0 || (flags & MOD_MASK) == (f & MOD_MASK)))
-                .copied();
-            if let Some((c, f)) = matched {
-                let is_toggle =
-                    cfg_guard.toggle_mode || cfg_guard.toggles.contains(&Trigger::Key(c, f));
-                drop(cfg_guard);
-                let repeat =
-                    unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT) }
-                        != 0;
-                if is_toggle {
-                    if etype == K_CG_EVENT_KEY_DOWN && !repeat {
-                        state.on_toggle_press();
-                    }
-                } else if etype == K_CG_EVENT_KEY_DOWN && !state.down && !repeat {
-                    state.on_press();
-                } else if etype == K_CG_EVENT_KEY_UP && state.down {
-                    state.on_release(min_dur, dbl_tap);
-                }
             }
         }
         K_CG_EVENT_OTHER_MOUSE_DOWN | K_CG_EVENT_OTHER_MOUSE_UP => {
@@ -799,6 +845,18 @@ extern "C" fn tap_callback(
     event
 }
 
+fn sync_carbon_hotkeys(compiled: &TriggerConfigCompiled) {
+    unsafe {
+        ff_hotkeys_clear_carbon();
+        for &(code, flags) in &compiled.keys {
+            ff_hotkeys_register_carbon(code as i32, flags);
+            info!(
+                "Carbon RegisterEventHotKey registered: keycode={code} flags=0x{flags:x}"
+            );
+        }
+    }
+}
+
 pub struct HotkeyHandle {
     cfg: Arc<RwLock<TriggerConfigCompiled>>,
     external_cancel_latch: Arc<AtomicBool>,
@@ -811,9 +869,12 @@ pub struct HotkeyHandle {
 unsafe impl Send for HotkeyHandle {}
 
 impl HotkeyHandle {
-    /// Must be called on the main RunLoop thread.
-    pub fn install(cfg: &HotkeyConfig, tx: Sender<HotkeyEvent>) -> Option<Self> {
-        let compiled = Arc::new(RwLock::new(TriggerConfigCompiled::from_cfg(cfg)));
+    /// Always succeeds on the main RunLoop thread: installs Carbon RegisterEventHotKey +
+    /// NSEvent FlagsChanged immediately (zero permissions required), and also attaches
+    /// CGEventTap(Default) if AXIsProcessTrusted() is already true.
+    pub fn install(cfg: &HotkeyConfig, tx: Sender<HotkeyEvent>) -> Self {
+        let compiled_val = TriggerConfigCompiled::from_cfg(cfg);
+        let compiled = Arc::new(RwLock::new(compiled_val.clone()));
         let external_cancel_latch = Arc::new(AtomicBool::new(false));
         let capture_next_key = Arc::new(AtomicBool::new(false));
         let boxed = Box::new(TapState {
@@ -832,6 +893,49 @@ impl HotkeyHandle {
             pending_capture_mod: None,
         });
         let state_ptr = Box::into_raw(boxed);
+        MAIN_STATE_PTR.store(state_ptr, Ordering::Release);
+
+        // Layer 1 & 2: zero-permission Carbon hotkeys + NSEvent FlagsChanged monitor
+        unsafe {
+            ff_hotkeys_init(Some(on_carbon_hk), Some(on_nsevent_flags));
+        }
+        sync_carbon_hotkeys(&compiled_val);
+
+        let mut handle = Self {
+            cfg: compiled,
+            external_cancel_latch,
+            capture_next_key,
+            tap_port: std::ptr::null_mut(),
+            source: std::ptr::null_mut(),
+            state_ptr,
+        };
+
+        // Layer 3: attach CGEventTap(Default) ONLY if Accessibility is truly granted
+        handle.try_attach_cg_tap();
+        info!(
+            "Hotkey engine ready (mode={}, triggers={:?}, cg_tap={}, ax_trusted={})",
+            cfg.mode,
+            cfg.triggers,
+            handle.has_cg_tap(),
+            Self::check_accessibility()
+        );
+        handle
+    }
+
+    pub fn has_cg_tap(&self) -> bool {
+        !self.tap_port.is_null()
+    }
+
+    /// Must be called on the main RunLoop thread. Attaches CGEventTap(Default) ONLY when
+    /// AXIsProcessTrusted() is genuinely true (never creates a zombie ListenOnly tap).
+    pub fn try_attach_cg_tap(&mut self) -> bool {
+        if !self.tap_port.is_null() {
+            return true;
+        }
+        if unsafe { ff_accessibility_trusted(0) == 0 } {
+            unsafe { ff_hotkeys_set_flags_monitor_enabled(1) };
+            return false;
+        }
 
         let mask: CGEventMask = (1u64 << K_CG_EVENT_FLAGS_CHANGED)
             | (1u64 << K_CG_EVENT_KEY_DOWN)
@@ -839,60 +943,43 @@ impl HotkeyHandle {
             | (1u64 << K_CG_EVENT_OTHER_MOUSE_DOWN)
             | (1u64 << K_CG_EVENT_OTHER_MOUSE_UP);
 
-        // Prefer Default tap (uses Accessibility — the same single toggle needed for auto-paste).
-        // Fall back to ListenOnly if Accessibility isn't granted yet but Input Monitoring is.
-        let mut tap_port = unsafe {
+        let tap_port = unsafe {
             CGEventTapCreate(
                 K_CG_SESSION_EVENT_TAP,
                 K_CG_HEAD_INSERT_EVENT_TAP,
                 K_CG_EVENT_TAP_OPTION_DEFAULT,
                 mask,
                 tap_callback,
-                state_ptr as *mut c_void,
+                self.state_ptr as *mut c_void,
             )
         };
-        if tap_port.is_null() {
-            tap_port = unsafe {
-                CGEventTapCreate(
-                    K_CG_SESSION_EVENT_TAP,
-                    K_CG_HEAD_INSERT_EVENT_TAP,
-                    K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
-                    mask,
-                    tap_callback,
-                    state_ptr as *mut c_void,
-                )
-            };
-        }
 
         if tap_port.is_null() {
-            unsafe { drop(Box::from_raw(state_ptr)) };
-            return None;
+            warn!("AXIsProcessTrusted=true but CGEventTapCreate(Default) returned NULL");
+            unsafe { ff_hotkeys_set_flags_monitor_enabled(1) };
+            return false;
         }
 
         unsafe {
-            (*state_ptr).tap_port = tap_port;
+            (*self.state_ptr).tap_port = tap_port;
             let source = CFMachPortCreateRunLoopSource(std::ptr::null(), tap_port, 0);
             CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopCommonModes);
             CGEventTapEnable(tap_port, true);
-            info!(
-                "CGEventTap installed (mode={}, triggers={:?})",
-                cfg.mode, cfg.triggers
-            );
-            Some(Self {
-                cfg: compiled,
-                external_cancel_latch,
-                capture_next_key,
-                tap_port,
-                source,
-                state_ptr,
-            })
+            // Hand modifier events over to CGEventTap so there is zero double-firing
+            ff_hotkeys_set_flags_monitor_enabled(0);
+            self.tap_port = tap_port;
+            self.source = source;
         }
+        info!("CGEventTap(Default) attached on main RunLoop");
+        true
     }
 
     pub fn update_config(&self, cfg: &HotkeyConfig) {
+        let compiled_val = TriggerConfigCompiled::from_cfg(cfg);
         if let Ok(mut w) = self.cfg.write() {
-            *w = TriggerConfigCompiled::from_cfg(cfg);
+            *w = compiled_val.clone();
             self.external_cancel_latch.store(true, Ordering::Release);
+            sync_carbon_hotkeys(&compiled_val);
             info!(
                 "hotkey config live-reloaded (mode={}, triggers={:?})",
                 cfg.mode, cfg.triggers
@@ -915,13 +1002,16 @@ impl HotkeyHandle {
     }
 
     pub fn check_accessibility() -> bool {
-        unsafe { crate::ffi::ff_accessibility_trusted(0) != 0 }
+        unsafe { ff_accessibility_trusted(0) != 0 }
     }
 }
 
 impl Drop for HotkeyHandle {
     fn drop(&mut self) {
+        MAIN_STATE_PTR.store(std::ptr::null_mut(), Ordering::Release);
         unsafe {
+            ff_hotkeys_set_flags_monitor_enabled(0);
+            ff_hotkeys_clear_carbon();
             if !self.tap_port.is_null() {
                 CGEventTapEnable(self.tap_port, false);
             }
@@ -957,6 +1047,7 @@ mod tests {
         assert_eq!(parse_trigger("caps"), Some(Trigger::ModCaps));
         assert_eq!(parse_trigger("f18"), Some(Trigger::Key(79, 0)));
         assert_eq!(parse_trigger("space"), Some(Trigger::Key(KEY_SPACE, 0)));
+        assert_eq!(parse_trigger("opt+space"), Some(Trigger::Key(KEY_SPACE, FLAG_ALT)));
         assert_eq!(parse_trigger("mouse:3"), Some(Trigger::Mouse(3)));
         assert_eq!(
             parse_trigger(&format!("key:{KEY_SPACE}+{FLAG_ALT}")),
@@ -964,11 +1055,8 @@ mod tests {
         );
 
         assert_eq!(format_trigger_label("ralt"), "Right Option");
+        assert_eq!(format_trigger_label("opt+space"), "Option + Space");
         assert_eq!(format_trigger_label("f18"), "F18");
-        assert_eq!(
-            format_trigger_label(&format!("key:{KEY_SPACE}+{FLAG_ALT}")),
-            "Option + Space"
-        );
     }
 
     #[test]

@@ -17,6 +17,13 @@ void ff_free_str(char *s);
 int32_t ff_accessibility_trusted(int32_t prompt);
 void ff_open_accessibility_settings(void);
 
+/* ---- Native Zero-Permission Global Hotkeys (Carbon RegisterEventHotKey + NSEvent FlagsChanged) ---- */
+void ff_hotkeys_init(void (*on_carbon_hk)(int32_t pressed, int32_t keycode, uint64_t cg_flags),
+                     void (*on_flags_changed)(int32_t keycode, uint64_t cg_flags));
+void ff_hotkeys_set_flags_monitor_enabled(int32_t enabled);
+void ff_hotkeys_clear_carbon(void);
+void ff_hotkeys_register_carbon(int32_t keycode, uint64_t cg_flags);
+
 /* ---- Frontmost App & Full Multi-Type Clipboard ---- */
 char *ff_frontmost_app_name(void);
 int32_t ff_frontmost_app_pid(void);

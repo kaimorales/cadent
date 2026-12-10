@@ -7,7 +7,7 @@
 
 use crate::asr::{AsrBackend, build_asr_backend};
 use crate::audio::{AudioCapture, TARGET_SAMPLE_RATE};
-use crate::config::{Config, HotkeyConfig, data_dir};
+use crate::config::{Config, data_dir};
 use crate::context::{self, ScreenContext};
 use crate::ffi::{
     FFMenuCallbacks, ff_accessibility_trusted, ff_app_stop, ff_dispatch_main, ff_menubar_init,
@@ -122,16 +122,16 @@ pub fn run_app(cfg: Config, cfg_path: PathBuf) -> anyhow::Result<()> {
         ff_overlay_set_position(cfg.overlay.position_code());
     }
 
-    // Install CGEventTap on main RunLoop; trigger native macOS Accessibility prompt if missing
+    // Install zero-permission Carbon + NSEvent hotkeys (plus CGEventTap if Accessibility is granted)
     let (hk_tx, hk_rx) = unbounded::<HotkeyEvent>();
-    let hotkey_handle = Arc::new(Mutex::new(HotkeyHandle::install(&cfg.hotkey, hk_tx.clone())));
-    if hotkey_handle.lock().unwrap().is_none() || unsafe { ff_accessibility_trusted(0) == 0 } {
-        warn!("Accessibility permission missing — prompting via AXIsProcessTrustedWithOptions");
+    let hotkey_handle = Arc::new(Mutex::new(HotkeyHandle::install(&cfg.hotkey, hk_tx)));
+    if !HotkeyHandle::check_accessibility() {
+        warn!("Accessibility not granted — prompting via AXIsProcessTrustedWithOptions");
         unsafe { ff_accessibility_trusted(1) };
         show_toast(
-            "Accessibility permission needed",
+            "Accessibility needed for auto-paste",
             "Enable Cadent in Privacy & Security > Accessibility",
-            6.0,
+            5.0,
         );
     }
 
@@ -147,40 +147,35 @@ pub fn run_app(cfg: Config, cfg_path: PathBuf) -> anyhow::Result<()> {
 
     // Spawn the single-owner Engine actor thread
     let hk_arc = Arc::clone(&hotkey_handle);
-    let hk_tx_retry = hk_tx;
     let cmd_tx_retry = cmd_tx;
     std::thread::Builder::new()
         .name("cadent-engine".into())
         .spawn(move || {
-            let mut actor = EngineActor::new(cfg, cfg_path, hk_arc, hk_tx_retry, cmd_tx_retry);
+            let mut actor = EngineActor::new(cfg, cfg_path, hk_arc, cmd_tx_retry);
             actor.run(cmd_rx);
         })?;
 
-    // Main thread owns AppKit NSRunLoop + CGEventTap
+    // Main thread owns AppKit NSRunLoop + Carbon/NSEvent/CGEventTap hotkeys
     unsafe { crate::ffi::ff_app_run() };
     Ok(())
 }
 
-struct TapInstallCtx {
-    cfg: HotkeyConfig,
-    hk_tx: Sender<HotkeyEvent>,
-    hotkey: Arc<Mutex<Option<HotkeyHandle>>>,
+struct TapAttachCtx {
+    hotkey: Arc<Mutex<HotkeyHandle>>,
     cmd_tx: Sender<EngineCmd>,
 }
 
-extern "C" fn install_tap_on_main(raw: *mut std::ffi::c_void) {
+extern "C" fn attach_cg_tap_on_main(raw: *mut std::ffi::c_void) {
     if raw.is_null() {
         return;
     }
-    let ctx = unsafe { Box::from_raw(raw as *mut TapInstallCtx) };
-    let already_has = ctx.hotkey.lock().map(|g| g.is_some()).unwrap_or(false);
-    if already_has {
-        return;
-    }
-    if let Some(handle) = HotkeyHandle::install(&ctx.cfg, ctx.hk_tx) {
-        if let Ok(mut g) = ctx.hotkey.lock() {
-            *g = Some(handle);
-        }
+    let ctx = unsafe { Box::from_raw(raw as *mut TapAttachCtx) };
+    let attached = ctx
+        .hotkey
+        .lock()
+        .map(|mut hk| hk.try_attach_cg_tap())
+        .unwrap_or(false);
+    if attached {
         let _ = ctx.cmd_tx.try_send(EngineCmd::HotkeyReady);
     }
 }
@@ -188,8 +183,7 @@ extern "C" fn install_tap_on_main(raw: *mut std::ffi::c_void) {
 struct EngineActor {
     cfg: Config,
     cfg_path: PathBuf,
-    hotkey: Arc<Mutex<Option<HotkeyHandle>>>,
-    hk_tx: Sender<HotkeyEvent>,
+    hotkey: Arc<Mutex<HotkeyHandle>>,
     cmd_tx: Sender<EngineCmd>,
     audio: AudioCapture,
     asr: Option<Box<dyn AsrBackend>>,
@@ -213,8 +207,7 @@ impl EngineActor {
     fn new(
         cfg: Config,
         cfg_path: PathBuf,
-        hotkey: Arc<Mutex<Option<HotkeyHandle>>>,
-        hk_tx: Sender<HotkeyEvent>,
+        hotkey: Arc<Mutex<HotkeyHandle>>,
         cmd_tx: Sender<EngineCmd>,
     ) -> Self {
         let history = History::open(&data_dir().join("cadent.db")).ok();
@@ -226,7 +219,6 @@ impl EngineActor {
             cfg,
             cfg_path,
             hotkey,
-            hk_tx,
             cmd_tx,
             audio,
             asr: None,
@@ -283,18 +275,24 @@ impl EngineActor {
     }
 
     fn sync_menu(&self) {
-        let has_tap = self.hotkey.lock().map(|g| g.is_some()).unwrap_or(false);
-        let needs_ax = !has_tap || unsafe { ff_accessibility_trusted(0) == 0 };
+        let ax_ok = HotkeyHandle::check_accessibility();
+        let has_tap = self.hotkey.lock().map(|hk| hk.has_cg_tap()).unwrap_or(false);
+        let needs_ax = !ax_ok || !has_tap;
 
-        let (code, label) = if !has_tap {
-            (5, "Accessibility permission needed".to_string())
-        } else if !self.enabled {
+        let (code, label) = if !self.enabled {
             (4, "Cadent — Paused".to_string())
         } else if let Some(err) = &self.last_error {
             (5, format!("Error: {}", &err[..err.len().min(42)]))
         } else {
             match self.state {
-                RunState::Idle => (0, "Cadent — Ready".into()),
+                RunState::Idle => (
+                    if needs_ax { 5 } else { 0 },
+                    if needs_ax {
+                        "Cadent — Ready (clipboard mode)".into()
+                    } else {
+                        "Cadent — Ready".into()
+                    },
+                ),
                 RunState::Recording => (1, "Recording".into()),
                 RunState::Latched => (
                     2,
@@ -425,10 +423,8 @@ impl EngineActor {
                     "push_to_talk".into()
                 };
                 let _ = self.cfg.save_to(&self.cfg_path);
-                if let Ok(guard) = self.hotkey.lock() {
-                    if let Some(hk) = guard.as_ref() {
-                        hk.update_config(&self.cfg.hotkey);
-                    }
+                if let Ok(hk) = self.hotkey.lock() {
+                    hk.update_config(&self.cfg.hotkey);
                 }
                 let trig = format_trigger_label(&self.cfg.hotkey.primary_trigger());
                 show_toast(
@@ -448,10 +444,8 @@ impl EngineActor {
             EngineCmd::PickTrigger(spec) => {
                 self.cfg.hotkey.triggers = vec![spec.clone()];
                 let _ = self.cfg.save_to(&self.cfg_path);
-                if let Ok(guard) = self.hotkey.lock() {
-                    if let Some(hk) = guard.as_ref() {
-                        hk.update_config(&self.cfg.hotkey);
-                    }
+                if let Ok(hk) = self.hotkey.lock() {
+                    hk.update_config(&self.cfg.hotkey);
                 }
                 let label = format_trigger_label(&spec);
                 let mode_str = if self.cfg.hotkey.is_toggle_mode() {
@@ -466,18 +460,10 @@ impl EngineActor {
                 if self.state != RunState::Idle {
                     self.cancel_recording();
                 }
-                if let Ok(guard) = self.hotkey.lock() {
-                    if let Some(hk) = guard.as_ref() {
-                        hk.start_key_capture();
-                        show_toast("Press any key", "Modifier, shortcut, or Escape to cancel", 8.0);
-                    } else {
-                        show_toast(
-                            "Accessibility permission needed",
-                            "Enable Cadent in Privacy & Security > Accessibility",
-                            4.0,
-                        );
-                    }
+                if let Ok(hk) = self.hotkey.lock() {
+                    hk.start_key_capture();
                 }
+                show_toast("Press any key", "Modifier, shortcut, or Escape to cancel", 8.0);
             }
             EngineCmd::PickAsr(name) => {
                 if self.state == RunState::Idle {
@@ -524,10 +510,8 @@ impl EngineActor {
                         self.audio.update_config(self.cfg.audio.clone());
                         self.llm.update_config(&self.cfg);
                         unsafe { ff_overlay_set_position(self.cfg.overlay.position_code()) };
-                        if let Ok(guard) = self.hotkey.lock() {
-                            if let Some(hk) = guard.as_ref() {
-                                hk.update_config(&self.cfg.hotkey);
-                            }
+                        if let Ok(hk) = self.hotkey.lock() {
+                            hk.update_config(&self.cfg.hotkey);
                         }
                         if asr_changed {
                             self.load_asr();
@@ -543,19 +527,15 @@ impl EngineActor {
             }
             EngineCmd::OverlayStop => {
                 if self.state == RunState::Latched {
-                    if let Ok(g) = self.hotkey.lock() {
-                        if let Some(hk) = g.as_ref() {
-                            hk.cancel_latch();
-                        }
+                    if let Ok(hk) = self.hotkey.lock() {
+                        hk.cancel_latch();
                     }
                     self.finish_recording();
                 }
             }
             EngineCmd::OverlayCancel => {
-                if let Ok(g) = self.hotkey.lock() {
-                    if let Some(hk) = g.as_ref() {
-                        hk.cancel_latch();
-                    }
+                if let Ok(hk) = self.hotkey.lock() {
+                    hk.cancel_latch();
                 }
                 self.cancel_recording();
             }
@@ -573,10 +553,8 @@ impl EngineActor {
             HotkeyEvent::Captured(spec) => {
                 self.cfg.hotkey.triggers = vec![spec.clone()];
                 let _ = self.cfg.save_to(&self.cfg_path);
-                if let Ok(guard) = self.hotkey.lock() {
-                    if let Some(hk) = guard.as_ref() {
-                        hk.update_config(&self.cfg.hotkey);
-                    }
+                if let Ok(hk) = self.hotkey.lock() {
+                    hk.update_config(&self.cfg.hotkey);
                 }
                 let label = format_trigger_label(&spec);
                 let mode_str = if self.cfg.hotkey.is_toggle_mode() {
@@ -747,17 +725,15 @@ impl EngineActor {
     }
 
     fn on_slow_tick(&mut self) {
-        // Automatically attach CGEventTap on main RunLoop the instant Accessibility is granted
-        let has_tap = self.hotkey.lock().map(|g| g.is_some()).unwrap_or(false);
-        if !has_tap && unsafe { ff_accessibility_trusted(0) != 0 } {
-            let ctx = Box::new(TapInstallCtx {
-                cfg: self.cfg.hotkey.clone(),
-                hk_tx: self.hk_tx.clone(),
+        // Automatically attach CGEventTap(Default) on main RunLoop the instant Accessibility is granted
+        let has_tap = self.hotkey.lock().map(|hk| hk.has_cg_tap()).unwrap_or(false);
+        if !has_tap && HotkeyHandle::check_accessibility() {
+            let ctx = Box::new(TapAttachCtx {
                 hotkey: Arc::clone(&self.hotkey),
                 cmd_tx: self.cmd_tx.clone(),
             });
             unsafe {
-                ff_dispatch_main(install_tap_on_main, Box::into_raw(ctx) as *mut std::ffi::c_void);
+                ff_dispatch_main(attach_cg_tap_on_main, Box::into_raw(ctx) as *mut std::ffi::c_void);
             }
         }
         if self.state != RunState::Idle {
@@ -871,11 +847,22 @@ impl EngineActor {
         let pre_snap = self.pre_snap.take();
 
         // Single-IPC probe of focused element: decides instant auto-paste/replace vs. auto-clipboard
+        let ax_trusted = HotkeyHandle::check_accessibility();
         let target = context::probe_focused_target(&app_name, self.cfg.output.prefer_ax_insert, 64);
 
-        if target.no_text_target {
-            // No text box focused: copy automatically to clipboard (~0.3ms) and notify cleanly
-            let delivery = inject::deliver_fast(&target, &final_text, &self.cfg.output, &known, None);
+        if target.no_text_target || !ax_trusted {
+            // No text box focused (or Accessibility not enabled): copy automatically to clipboard (~0.11ms)
+            let delivery = if target.no_text_target {
+                inject::deliver_fast(&target, &final_text, &self.cfg.output, &known, None)
+            } else {
+                let t0 = Instant::now();
+                inject::copy_to_clipboard(&final_text);
+                inject::DeliveryReport {
+                    inserted: final_text.clone(),
+                    method: DeliveryMethod::AutoClipboard,
+                    elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                }
+            };
             let total_ms = t_release.elapsed().as_secs_f64() * 1000.0;
             self.last_text = final_text.clone();
             if let Some(h) = &self.history {
@@ -891,7 +878,9 @@ impl EngineActor {
                     &app_name,
                 );
             }
-            let preview: String = if final_text.chars().count() > 38 {
+            let preview: String = if !ax_trusted {
+                "Enable Accessibility for auto-paste".into()
+            } else if final_text.chars().count() > 38 {
                 format!("{}…", final_text.chars().take(37).collect::<String>())
             } else {
                 final_text.clone()
