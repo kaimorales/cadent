@@ -1,119 +1,103 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="476" viewBox="0 0 900 476" role="img" aria-label="Local LLM Rewrite Latency Speedup on Apple Silicon Metal">
-  <defs>
-    <linearGradient id="gradGreen" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#2ea043"/>
-      <stop offset="100%" stop-color="#3fb950"/>
-    </linearGradient>
-    <linearGradient id="gradRed" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#da3633"/>
-      <stop offset="100%" stop-color="#f85149"/>
-    </linearGradient>
-    <linearGradient id="gradGreenV" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#238636"/>
-      <stop offset="100%" stop-color="#3fb950"/>
-    </linearGradient>
-    <linearGradient id="gradRedV" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#b62324"/>
-      <stop offset="100%" stop-color="#f85149"/>
-    </linearGradient>
-    <linearGradient id="gradBlueV" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#1f6feb"/>
-      <stop offset="100%" stop-color="#58a6ff"/>
-    </linearGradient>
-  </defs>
-  <rect x="0.5" y="0.5" width="899" height="475" rx="14" fill="#0d1117" stroke="#263040" stroke-width="1"/>
-  <text x="32.0" y="42.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" text-anchor="start">Local LLM Rewriting: Up to 24× Faster on Metal</text>
-  <text x="32.0" y="65.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start">Foreground final-pass latency at key-up on Qwen2.5-1.5B (Apple M5 Pro, llama.cpp Metal4) — lower is better</text>
-  <rect x="672.0" y="24.0" width="196.0" height="28.0" rx="14.0" fill="#132238" stroke="#1f6feb" stroke-width="1"/>
-  <text x="770.0" y="42.1" fill="#58a6ff" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" text-anchor="middle">Greedy-equivalent rollback</text>
-  <rect x="32" y="88" width="11" height="11" rx="3" fill="#484f58"/>
-  <text x="49.0" y="98.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" text-anchor="start">Standard Decode (B=1, no KV cache)</text>
-  <rect x="312" y="88" width="11" height="11" rx="3" fill="#58a6ff"/>
-  <text x="329.0" y="98.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" text-anchor="start">Prompt-Lookup + LCP KV (A)</text>
-  <rect x="560" y="88" width="11" height="11" rx="3" fill="#3fb950"/>
-  <text x="577.0" y="98.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" text-anchor="start">Cadent Fused Speculative Verification (F)</text>
-  <rect x="32" y="118" width="410" height="314" rx="10" fill="#131922" stroke="#263040" stroke-width="1"/>
-  <text x="48.0" y="144.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" text-anchor="start">Qwen2.5-1.5B  Q4_K_M  (Default · 935 MiB)</text>
-  <line x1="48.0" y1="160" x2="48.0" y2="406" stroke="#1e2736" stroke-width="1"/>
-  <text x="48.0" y="421.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">0ms</text>
-  <line x1="120.7" y1="160" x2="120.7" y2="406" stroke="#1e2736" stroke-width="1"/>
-  <text x="120.7" y="421.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">250ms</text>
-  <line x1="193.4" y1="160" x2="193.4" y2="406" stroke="#1e2736" stroke-width="1"/>
-  <text x="193.4" y="421.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">500ms</text>
-  <line x1="266.1" y1="160" x2="266.1" y2="406" stroke="#1e2736" stroke-width="1"/>
-  <text x="266.1" y="421.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">750ms</text>
-  <line x1="338.7" y1="160" x2="338.7" y2="406" stroke="#1e2736" stroke-width="1"/>
-  <text x="338.7" y="421.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">1000ms</text>
-  <text x="48.0" y="174.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="start">Real Speech (150 utts)</text>
-  <text x="426.0" y="174.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" text-anchor="end">DisfluencySpeech p50</text>
-  <rect x="48.0" y="181.0" width="50.8" height="14" rx="4" fill="#484f58"/>
-  <text x="104.8" y="192.0" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">174.6 ms</text>
-  <rect x="48.0" y="199.0" width="14.3" height="14" rx="4" fill="#58a6ff" fill-opacity="0.82"/>
-  <text x="68.3" y="210.0" fill="#58a6ff" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">49.2 ms</text>
-  <rect x="48.0" y="217.0" width="11.7" height="14" rx="4" fill="url(#gradGreen)"/>
-  <text x="65.7" y="228.0" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">40.1 ms</text>
-  <rect x="127.7" y="215.0" width="52.0" height="18.0" rx="9.0" fill="#122b1d" stroke="#2ea043" stroke-width="1"/>
-  <text x="153.7" y="227.7" fill="#3fb950" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" text-anchor="middle">4.4×</text>
-  <text x="48.0" y="256.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="start">64-Word Dictation</text>
-  <text x="426.0" y="256.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" text-anchor="end">70 output tok · 1.0 pass</text>
-  <rect x="48.0" y="263.0" width="123.4" height="14" rx="4" fill="#484f58"/>
-  <text x="177.4" y="274.0" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">424.3 ms</text>
-  <rect x="48.0" y="281.0" width="27.3" height="14" rx="4" fill="#58a6ff" fill-opacity="0.82"/>
-  <text x="81.3" y="292.0" fill="#58a6ff" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">93.9 ms</text>
-  <rect x="48.0" y="299.0" width="9.6" height="14" rx="4" fill="url(#gradGreen)"/>
-  <text x="63.6" y="310.0" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">33.1 ms</text>
-  <rect x="125.6" y="297.0" width="52.0" height="18.0" rx="9.0" fill="#122b1d" stroke="#2ea043" stroke-width="1"/>
-  <text x="151.6" y="309.7" fill="#3fb950" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" text-anchor="middle">12.8×</text>
-  <text x="48.0" y="338.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="start">132-Word Paragraph</text>
-  <text x="426.0" y="338.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" text-anchor="end">149 output tok · 1.0 pass</text>
-  <rect x="48.0" y="345.0" width="247.7" height="14" rx="4" fill="#484f58"/>
-  <text x="301.7" y="356.0" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">852.1 ms</text>
-  <rect x="48.0" y="363.0" width="109.1" height="14" rx="4" fill="#58a6ff" fill-opacity="0.82"/>
-  <text x="163.1" y="374.0" fill="#58a6ff" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">375.1 ms</text>
-  <rect x="48.0" y="381.0" width="15.6" height="14" rx="4" fill="url(#gradGreen)"/>
-  <text x="69.6" y="392.0" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">53.6 ms</text>
-  <rect x="131.6" y="379.0" width="52.0" height="18.0" rx="9.0" fill="#122b1d" stroke="#2ea043" stroke-width="1"/>
-  <text x="157.6" y="391.7" fill="#3fb950" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" text-anchor="middle">15.9×</text>
-  <rect x="458" y="118" width="410" height="314" rx="10" fill="#131922" stroke="#263040" stroke-width="1"/>
-  <text x="474.0" y="144.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" text-anchor="start">Qwen2.5-1.5B  Q8_0  (8-Bit · 1,565 MiB)</text>
-  <line x1="474.0" y1="160" x2="474.0" y2="406" stroke="#1e2736" stroke-width="1"/>
-  <text x="474.0" y="421.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">0ms</text>
-  <line x1="556.6" y1="160" x2="556.6" y2="406" stroke="#1e2736" stroke-width="1"/>
-  <text x="556.6" y="421.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">400ms</text>
-  <line x1="639.3" y1="160" x2="639.3" y2="406" stroke="#1e2736" stroke-width="1"/>
-  <text x="639.3" y="421.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">800ms</text>
-  <line x1="721.9" y1="160" x2="721.9" y2="406" stroke="#1e2736" stroke-width="1"/>
-  <text x="721.9" y="421.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" text-anchor="middle">1200ms</text>
-  <text x="474.0" y="174.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="start">Real Speech (150 utts)</text>
-  <text x="852.0" y="174.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" text-anchor="end">DisfluencySpeech p50</text>
-  <rect x="474.0" y="181.0" width="46.6" height="14" rx="4" fill="#484f58"/>
-  <text x="526.6" y="192.0" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">225.4 ms</text>
-  <rect x="474.0" y="199.0" width="12.4" height="14" rx="4" fill="#58a6ff" fill-opacity="0.82"/>
-  <text x="492.4" y="210.0" fill="#58a6ff" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">60.0 ms</text>
-  <rect x="474.0" y="217.0" width="9.1" height="14" rx="4" fill="url(#gradGreen)"/>
-  <text x="489.1" y="228.0" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">44.0 ms</text>
-  <rect x="551.1" y="215.0" width="52.0" height="18.0" rx="9.0" fill="#122b1d" stroke="#2ea043" stroke-width="1"/>
-  <text x="577.1" y="227.7" fill="#3fb950" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" text-anchor="middle">5.1×</text>
-  <text x="474.0" y="256.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="start">64-Word Dictation</text>
-  <text x="852.0" y="256.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" text-anchor="end">70 output tok · 1.0 pass</text>
-  <rect x="474.0" y="263.0" width="122.4" height="14" rx="4" fill="#484f58"/>
-  <text x="602.4" y="274.0" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">592.6 ms</text>
-  <rect x="474.0" y="281.0" width="23.9" height="14" rx="4" fill="#58a6ff" fill-opacity="0.82"/>
-  <text x="503.9" y="292.0" fill="#58a6ff" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">115.6 ms</text>
-  <rect x="474.0" y="299.0" width="6.8" height="14" rx="4" fill="url(#gradGreen)"/>
-  <text x="486.8" y="310.0" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">32.9 ms</text>
-  <rect x="548.8" y="297.0" width="52.0" height="18.0" rx="9.0" fill="#122b1d" stroke="#2ea043" stroke-width="1"/>
-  <text x="574.8" y="309.7" fill="#3fb950" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" text-anchor="middle">18.0×</text>
-  <text x="474.0" y="338.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="start">132-Word Paragraph</text>
-  <text x="852.0" y="338.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" text-anchor="end">147 output tok · 1.0 pass</text>
-  <rect x="474.0" y="345.0" width="245.4" height="14" rx="4" fill="#484f58"/>
-  <text x="725.4" y="356.0" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">1187.7 ms</text>
-  <rect x="474.0" y="363.0" width="91.0" height="14" rx="4" fill="#58a6ff" fill-opacity="0.82"/>
-  <text x="571.0" y="374.0" fill="#58a6ff" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="start">440.5 ms</text>
-  <rect x="474.0" y="381.0" width="10.2" height="14" rx="4" fill="url(#gradGreen)"/>
-  <text x="490.2" y="392.0" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" text-anchor="start">49.3 ms</text>
-  <rect x="552.2" y="379.0" width="52.0" height="18.0" rx="9.0" fill="#122b1d" stroke="#2ea043" stroke-width="1"/>
-  <text x="578.2" y="391.7" fill="#3fb950" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" text-anchor="middle">24.1×</text>
-  <text x="32.0" y="452.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" font-weight="400" text-anchor="start">Foreground key-up pass; excludes background pre-generation during speech (40.8ms Q4 / 55.9ms Q8 p50 on DisfluencySpeech).</text>
-  <text x="32.0" y="466.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" font-weight="400" text-anchor="start">Exact match vs. M0 greedy decode: 150/150 on Q8_0; ~0.6% FP16 batch-order tie-breaks across pooled Q4_K_M runs.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="474" viewBox="0 0 900 474" role="img" aria-label="Local LLM rewrite latency speedup on Apple Silicon Metal">
+  <!-- Surface: Workbench (DESIGN.md) -->
+  <rect x="0.5" y="0.5" width="899" height="473" rx="4" fill="#14120B" stroke="#2C2922" stroke-width="1"/>
+  <text x="28.0" y="40.0" fill="#EDECEC" font-family="'CursorGothic', 'Figtree', -apple-system, BlinkMacSystemFont, system-ui, sans-serif" font-size="22" font-weight="400" text-anchor="start" letter-spacing="-0.3px">Local LLM rewriting: up to 24× faster on Metal</text>
+  <text x="28.0" y="62.0" fill="#989691" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="400" text-anchor="start">Foreground final-pass latency at key-up on Qwen2.5-1.5B (M5 Pro, llama.cpp Metal4). Lower is better.</text>
+  <rect x="672.0" y="22.0" width="200.0" height="26.0" rx="4" fill="#1B1913" stroke="#2C2922" stroke-width="1"/>
+  <text x="772.0" y="38.9" fill="#989691" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="middle">Greedy-equivalent rollback</text>
+  <line x1="28" y1="78" x2="872" y2="78" stroke="#2C2922" stroke-width="1"/>
+  <rect x="28" y="93" width="10" height="10" rx="2" fill="#464239"/>
+  <text x="44.0" y="102.0" fill="#989691" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="400" text-anchor="start">Standard decode (B=1, no KV cache)</text>
+  <rect x="308" y="93" width="10" height="10" rx="2" fill="#65AFE0"/>
+  <text x="324.0" y="102.0" fill="#989691" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="400" text-anchor="start">Prompt-lookup + LCP KV (A)</text>
+  <rect x="556" y="93" width="10" height="10" rx="2" fill="#34785C"/>
+  <text x="572.0" y="102.0" fill="#989691" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="400" text-anchor="start">Cadent fused speculative verification (F)</text>
+  <rect x="28" y="120" width="414" height="310" rx="4" fill="#1B1913" stroke="#2C2922" stroke-width="1"/>
+  <text x="44.0" y="144.0" fill="#EDECEC" font-family="'CursorGothic', 'Figtree', -apple-system, BlinkMacSystemFont, system-ui, sans-serif" font-size="13.5" font-weight="400" text-anchor="start">Qwen2.5-1.5B Q4_K_M</text>
+  <text x="426.0" y="144.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="end">default · 935 MiB</text>
+  <line x1="29" y1="156" x2="441" y2="156" stroke="#2C2922" stroke-width="1"/>
+  <line x1="44.0" y1="164" x2="44.0" y2="404" stroke="#23201A" stroke-width="1"/>
+  <text x="44.0" y="419.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10" font-weight="400" text-anchor="middle">0ms</text>
+  <line x1="116.3" y1="164" x2="116.3" y2="404" stroke="#23201A" stroke-width="1"/>
+  <text x="116.3" y="419.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10" font-weight="400" text-anchor="middle">250ms</text>
+  <line x1="188.5" y1="164" x2="188.5" y2="404" stroke="#23201A" stroke-width="1"/>
+  <text x="188.5" y="419.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10" font-weight="400" text-anchor="middle">500ms</text>
+  <line x1="260.8" y1="164" x2="260.8" y2="404" stroke="#23201A" stroke-width="1"/>
+  <text x="260.8" y="419.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10" font-weight="400" text-anchor="middle">750ms</text>
+  <line x1="333.1" y1="164" x2="333.1" y2="404" stroke="#23201A" stroke-width="1"/>
+  <text x="333.1" y="419.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10" font-weight="400" text-anchor="middle">1000ms</text>
+  <text x="44.0" y="178.0" fill="#EDECEC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.2" font-weight="400" text-anchor="start">Real speech (150 utts)</text>
+  <text x="426.0" y="178.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="end">DisfluencySpeech p50</text>
+  <rect x="44.0" y="185.0" width="50.5" height="13" rx="2" fill="#464239"/>
+  <text x="100.5" y="195.5" fill="#989691" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">174.6ms</text>
+  <rect x="44.0" y="202.0" width="14.2" height="13" rx="2" fill="#65AFE0"/>
+  <text x="64.2" y="212.5" fill="#65AFE0" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">49.2ms</text>
+  <rect x="44.0" y="219.0" width="11.6" height="13" rx="2" fill="#34785C"/>
+  <text x="61.6" y="229.5" fill="#52A382" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.8" font-weight="400" text-anchor="start">40.1ms</text>
+  <rect x="119.6" y="217.0" width="48.0" height="17.0" rx="4" fill="#14120B" stroke="#2C2922" stroke-width="1"/>
+  <text x="143.6" y="229.2" fill="#F54E00" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="middle">4.4×</text>
+  <text x="44.0" y="258.0" fill="#EDECEC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.2" font-weight="400" text-anchor="start">64-word dictation</text>
+  <text x="426.0" y="258.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="end">70 tok · 1.0 pass</text>
+  <rect x="44.0" y="265.0" width="122.7" height="13" rx="2" fill="#464239"/>
+  <text x="172.7" y="275.5" fill="#989691" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">424.3ms</text>
+  <rect x="44.0" y="282.0" width="27.1" height="13" rx="2" fill="#65AFE0"/>
+  <text x="77.1" y="292.5" fill="#65AFE0" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">93.9ms</text>
+  <rect x="44.0" y="299.0" width="9.6" height="13" rx="2" fill="#34785C"/>
+  <text x="59.6" y="309.5" fill="#52A382" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.8" font-weight="400" text-anchor="start">33.1ms</text>
+  <rect x="117.6" y="297.0" width="48.0" height="17.0" rx="4" fill="#14120B" stroke="#2C2922" stroke-width="1"/>
+  <text x="141.6" y="309.2" fill="#F54E00" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="middle">12.8×</text>
+  <text x="44.0" y="338.0" fill="#EDECEC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.2" font-weight="400" text-anchor="start">132-word paragraph</text>
+  <text x="426.0" y="338.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="end">149 tok · 1.0 pass</text>
+  <rect x="44.0" y="345.0" width="246.3" height="13" rx="2" fill="#464239"/>
+  <text x="296.3" y="355.5" fill="#989691" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">852.1ms</text>
+  <rect x="44.0" y="362.0" width="108.4" height="13" rx="2" fill="#65AFE0"/>
+  <text x="158.4" y="372.5" fill="#65AFE0" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">375.1ms</text>
+  <rect x="44.0" y="379.0" width="15.5" height="13" rx="2" fill="#34785C"/>
+  <text x="65.5" y="389.5" fill="#52A382" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.8" font-weight="400" text-anchor="start">53.6ms</text>
+  <rect x="123.5" y="377.0" width="48.0" height="17.0" rx="4" fill="#14120B" stroke="#2C2922" stroke-width="1"/>
+  <text x="147.5" y="389.2" fill="#F54E00" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="middle">15.9×</text>
+  <rect x="458" y="120" width="414" height="310" rx="4" fill="#1B1913" stroke="#2C2922" stroke-width="1"/>
+  <text x="474.0" y="144.0" fill="#EDECEC" font-family="'CursorGothic', 'Figtree', -apple-system, BlinkMacSystemFont, system-ui, sans-serif" font-size="13.5" font-weight="400" text-anchor="start">Qwen2.5-1.5B Q8_0</text>
+  <text x="856.0" y="144.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="end">8-bit · 1,565 MiB</text>
+  <line x1="459" y1="156" x2="871" y2="156" stroke="#2C2922" stroke-width="1"/>
+  <line x1="474.0" y1="164" x2="474.0" y2="404" stroke="#23201A" stroke-width="1"/>
+  <text x="474.0" y="419.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10" font-weight="400" text-anchor="middle">0ms</text>
+  <line x1="556.6" y1="164" x2="556.6" y2="404" stroke="#23201A" stroke-width="1"/>
+  <text x="556.6" y="419.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10" font-weight="400" text-anchor="middle">400ms</text>
+  <line x1="639.2" y1="164" x2="639.2" y2="404" stroke="#23201A" stroke-width="1"/>
+  <text x="639.2" y="419.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10" font-weight="400" text-anchor="middle">800ms</text>
+  <line x1="721.8" y1="164" x2="721.8" y2="404" stroke="#23201A" stroke-width="1"/>
+  <text x="721.8" y="419.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10" font-weight="400" text-anchor="middle">1200ms</text>
+  <text x="474.0" y="178.0" fill="#EDECEC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.2" font-weight="400" text-anchor="start">Real speech (150 utts)</text>
+  <text x="856.0" y="178.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="end">DisfluencySpeech p50</text>
+  <rect x="474.0" y="185.0" width="46.5" height="13" rx="2" fill="#464239"/>
+  <text x="526.5" y="195.5" fill="#989691" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">225.4ms</text>
+  <rect x="474.0" y="202.0" width="12.4" height="13" rx="2" fill="#65AFE0"/>
+  <text x="492.4" y="212.5" fill="#65AFE0" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">60.0ms</text>
+  <rect x="474.0" y="219.0" width="9.1" height="13" rx="2" fill="#34785C"/>
+  <text x="489.1" y="229.5" fill="#52A382" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.8" font-weight="400" text-anchor="start">44.0ms</text>
+  <rect x="547.1" y="217.0" width="48.0" height="17.0" rx="4" fill="#14120B" stroke="#2C2922" stroke-width="1"/>
+  <text x="571.1" y="229.2" fill="#F54E00" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="middle">5.1×</text>
+  <text x="474.0" y="258.0" fill="#EDECEC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.2" font-weight="400" text-anchor="start">64-word dictation</text>
+  <text x="856.0" y="258.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="end">70 tok · 1.0 pass</text>
+  <rect x="474.0" y="265.0" width="122.4" height="13" rx="2" fill="#464239"/>
+  <text x="602.4" y="275.5" fill="#989691" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">592.6ms</text>
+  <rect x="474.0" y="282.0" width="23.9" height="13" rx="2" fill="#65AFE0"/>
+  <text x="503.9" y="292.5" fill="#65AFE0" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">115.6ms</text>
+  <rect x="474.0" y="299.0" width="6.8" height="13" rx="2" fill="#34785C"/>
+  <text x="486.8" y="309.5" fill="#52A382" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.8" font-weight="400" text-anchor="start">32.9ms</text>
+  <rect x="544.8" y="297.0" width="48.0" height="17.0" rx="4" fill="#14120B" stroke="#2C2922" stroke-width="1"/>
+  <text x="568.8" y="309.2" fill="#F54E00" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="middle">18.0×</text>
+  <text x="474.0" y="338.0" fill="#EDECEC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.2" font-weight="400" text-anchor="start">132-word paragraph</text>
+  <text x="856.0" y="338.0" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="end">147 tok · 1.0 pass</text>
+  <rect x="474.0" y="345.0" width="245.3" height="13" rx="2" fill="#464239"/>
+  <text x="725.3" y="355.5" fill="#989691" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">1187.7ms</text>
+  <rect x="474.0" y="362.0" width="91.0" height="13" rx="2" fill="#65AFE0"/>
+  <text x="571.0" y="372.5" fill="#65AFE0" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="start">440.5ms</text>
+  <rect x="474.0" y="379.0" width="10.2" height="13" rx="2" fill="#34785C"/>
+  <text x="490.2" y="389.5" fill="#52A382" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.8" font-weight="400" text-anchor="start">49.3ms</text>
+  <rect x="548.2" y="377.0" width="48.0" height="17.0" rx="4" fill="#14120B" stroke="#2C2922" stroke-width="1"/>
+  <text x="572.2" y="389.2" fill="#F54E00" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="400" text-anchor="middle">24.1×</text>
+  <text x="28.0" y="450.0" fill="#6B6963" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="400" text-anchor="start">Foreground key-up pass; excludes background pre-generation during speech (40.8ms Q4 / 55.9ms Q8 p50 on DisfluencySpeech).</text>
+  <text x="28.0" y="464.0" fill="#6B6963" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="400" text-anchor="start">Exact match vs. M0 greedy decode: 150/150 on Q8_0; ~0.6% FP16 batch-order tie-breaks across pooled Q4_K_M runs.</text>
 </svg>

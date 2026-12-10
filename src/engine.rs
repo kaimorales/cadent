@@ -15,7 +15,7 @@ use crate::ffi::{
     ff_overlay_show_working, show_card, show_toast, to_cstring,
 };
 use crate::history::History;
-use crate::hotkey::{HotkeyEvent, HotkeyHandle};
+use crate::hotkey::{HotkeyEvent, HotkeyHandle, format_trigger_label};
 use crate::inject::{self, DeliveryMethod};
 use crate::llm::StreamingLlmPipeline;
 use crate::pipeline::FastPipeline;
@@ -31,6 +31,9 @@ pub enum EngineCmd {
     Hotkey(HotkeyEvent),
     ToggleListening,
     ToggleLlm,
+    PickHotkeyMode(i32),
+    PickTrigger(String),
+    RecordTrigger,
     PickAsr(String),
     PickPosition(i32),
     CopyLast,
@@ -52,6 +55,14 @@ fn send_cmd(cmd: EngineCmd) {
 
 extern "C" fn cb_toggle_listening() { send_cmd(EngineCmd::ToggleListening); }
 extern "C" fn cb_toggle_llm() { send_cmd(EngineCmd::ToggleLlm); }
+extern "C" fn cb_pick_hotkey_mode(mode: i32) { send_cmd(EngineCmd::PickHotkeyMode(mode)); }
+extern "C" fn cb_pick_trigger(spec: *const c_char) {
+    if !spec.is_null() {
+        let s = unsafe { CStr::from_ptr(spec) }.to_string_lossy().into_owned();
+        send_cmd(EngineCmd::PickTrigger(s));
+    }
+}
+extern "C" fn cb_record_trigger() { send_cmd(EngineCmd::RecordTrigger); }
 extern "C" fn cb_pick_asr(name: *const c_char) {
     if !name.is_null() {
         let s = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
@@ -90,6 +101,9 @@ pub fn run_app(cfg: Config, cfg_path: PathBuf) -> anyhow::Result<()> {
     let cbs = FFMenuCallbacks {
         on_toggle_listening: Some(cb_toggle_listening),
         on_toggle_llm: Some(cb_toggle_llm),
+        on_pick_hotkey_mode: Some(cb_pick_hotkey_mode),
+        on_pick_trigger: Some(cb_pick_trigger),
+        on_record_trigger: Some(cb_record_trigger),
         on_pick_asr: Some(cb_pick_asr),
         on_pick_position: Some(cb_pick_pos),
         on_copy_last: Some(cb_copy_last),
@@ -229,9 +243,16 @@ impl EngineActor {
         } else {
             match self.state {
                 RunState::Idle => (0, "Cadent — Ready".into()),
-                RunState::Recording => (1, "Recording…".into()),
-                RunState::Latched => (2, "Recording (hands-free)".into()),
-                RunState::Working => (3, "Transcribing…".into()),
+                RunState::Recording => (1, "Recording".into()),
+                RunState::Latched => (
+                    2,
+                    if self.cfg.hotkey.is_toggle_mode() {
+                        "Recording (toggle)".into()
+                    } else {
+                        "Recording (hands-free)".into()
+                    },
+                ),
+                RunState::Working => (3, "Transcribing".into()),
             }
         };
         let asr_name = self.asr.as_ref().map(|a| a.name()).unwrap_or("none");
@@ -247,7 +268,12 @@ impl EngineActor {
             })
             .unwrap_or_else(|| "0 dictations".into());
 
+        let trig_spec = self.cfg.hotkey.primary_trigger();
+        let trig_label = format_trigger_label(&trig_spec);
+
         let c_label = to_cstring(&label);
+        let c_trig_spec = to_cstring(&trig_spec);
+        let c_trig_label = to_cstring(&trig_label);
         let c_asr = to_cstring(asr_name);
         let c_stats = to_cstring(&stats_str);
         unsafe {
@@ -256,6 +282,9 @@ impl EngineActor {
                 c_label.as_ptr(),
                 if self.enabled { 1 } else { 0 },
                 if self.cfg.llm.enabled { 1 } else { 0 },
+                self.cfg.hotkey.mode_code(),
+                c_trig_spec.as_ptr(),
+                c_trig_label.as_ptr(),
                 c_asr.as_ptr(),
                 self.cfg.overlay.position_code(),
                 c_stats.as_ptr(),
@@ -311,18 +340,79 @@ impl EngineActor {
                     let _ = self.llm.ensure_loaded();
                 }
                 show_toast(
-                    if self.cfg.llm.enabled { "AI Reformatting On" } else { "AI Reformatting Off" },
+                    if self.cfg.llm.enabled { "AI reformatting on" } else { "AI reformatting off" },
                     &self.cfg.llm.model_path,
                     1.5,
                 );
                 self.sync_menu();
+            }
+            EngineCmd::PickHotkeyMode(mode) => {
+                self.cfg.hotkey.mode = if mode == 1 {
+                    "toggle".into()
+                } else {
+                    "push_to_talk".into()
+                };
+                let _ = self.cfg.save_to(&self.cfg_path);
+                if let Ok(guard) = self.hotkey.lock() {
+                    if let Some(hk) = guard.as_ref() {
+                        hk.update_config(&self.cfg.hotkey);
+                    }
+                }
+                let trig = format_trigger_label(&self.cfg.hotkey.primary_trigger());
+                show_toast(
+                    if mode == 1 { "Toggle mode" } else { "Push to talk" },
+                    &format!(
+                        "{trig} · {}",
+                        if mode == 1 {
+                            "press to start or stop"
+                        } else {
+                            "hold to speak"
+                        }
+                    ),
+                    1.8,
+                );
+                self.sync_menu();
+            }
+            EngineCmd::PickTrigger(spec) => {
+                self.cfg.hotkey.triggers = vec![spec.clone()];
+                let _ = self.cfg.save_to(&self.cfg_path);
+                if let Ok(guard) = self.hotkey.lock() {
+                    if let Some(hk) = guard.as_ref() {
+                        hk.update_config(&self.cfg.hotkey);
+                    }
+                }
+                let label = format_trigger_label(&spec);
+                let mode_str = if self.cfg.hotkey.is_toggle_mode() {
+                    "toggle"
+                } else {
+                    "push to talk"
+                };
+                show_toast("Trigger key", &format!("{label} · {mode_str}"), 1.8);
+                self.sync_menu();
+            }
+            EngineCmd::RecordTrigger => {
+                if self.state != RunState::Idle {
+                    self.cancel_recording();
+                }
+                if let Ok(guard) = self.hotkey.lock() {
+                    if let Some(hk) = guard.as_ref() {
+                        hk.start_key_capture();
+                        show_toast("Press any key", "Modifier, shortcut, or Escape to cancel", 8.0);
+                    } else {
+                        show_toast(
+                            "Accessibility permission needed",
+                            "Enable Cadent in Privacy & Security > Accessibility",
+                            4.0,
+                        );
+                    }
+                }
             }
             EngineCmd::PickAsr(name) => {
                 if self.state == RunState::Idle {
                     self.cfg.asr.engine = name;
                     let _ = self.cfg.save_to(&self.cfg_path);
                     self.load_asr();
-                    show_toast("Speech Engine", self.asr.as_ref().map(|a| a.name()).unwrap_or("none"), 1.5);
+                    show_toast("Speech engine", self.asr.as_ref().map(|a| a.name()).unwrap_or("none"), 1.5);
                     self.sync_menu();
                 }
             }
@@ -407,6 +497,31 @@ impl EngineActor {
     }
 
     fn handle_hotkey(&mut self, ev: HotkeyEvent) {
+        match ev {
+            HotkeyEvent::Captured(spec) => {
+                self.cfg.hotkey.triggers = vec![spec.clone()];
+                let _ = self.cfg.save_to(&self.cfg_path);
+                if let Ok(guard) = self.hotkey.lock() {
+                    if let Some(hk) = guard.as_ref() {
+                        hk.update_config(&self.cfg.hotkey);
+                    }
+                }
+                let label = format_trigger_label(&spec);
+                let mode_str = if self.cfg.hotkey.is_toggle_mode() {
+                    "toggle"
+                } else {
+                    "push to talk"
+                };
+                show_toast("Trigger key updated", &format!("{label} · {mode_str}"), 2.0);
+                self.sync_menu();
+                return;
+            }
+            HotkeyEvent::CaptureCancelled => {
+                show_toast("Key capture cancelled", "", 1.2);
+                return;
+            }
+            _ => {}
+        }
         if !self.enabled {
             return;
         }
@@ -445,6 +560,7 @@ impl EngineActor {
                     self.cancel_recording();
                 }
             }
+            HotkeyEvent::Captured(_) | HotkeyEvent::CaptureCancelled => {}
         }
     }
 
@@ -464,7 +580,7 @@ impl EngineActor {
         let known = self.cfg.known_terms();
         let (tx, rx) = crossbeam_channel::bounded(1);
         std::thread::Builder::new()
-            .name("ff-ctx-gather".into())
+            .name("cadent-ctx-gather".into())
             .spawn(move || {
                 let _ = tx.send(context::gather_context(&ctx_cfg, &known));
             })

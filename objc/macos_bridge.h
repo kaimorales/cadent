@@ -31,6 +31,9 @@ void ff_clipboard_free(FFClipboardSnapshot *snap);
 typedef struct {
     void (*on_toggle_listening)(void);
     void (*on_toggle_llm)(void);
+    void (*on_pick_hotkey_mode)(int32_t mode); /* 0=push_to_talk, 1=toggle */
+    void (*on_pick_trigger)(const char *spec);
+    void (*on_record_trigger)(void);
     void (*on_pick_asr)(const char *name);
     void (*on_pick_position)(int32_t pos);
     void (*on_copy_last)(void);
@@ -45,6 +48,9 @@ void ff_menubar_update(int32_t state,
                        const char *status_text,
                        int32_t listening,
                        int32_t llm_enabled,
+                       int32_t hotkey_mode,
+                       const char *trigger_spec,
+                       const char *trigger_label,
                        const char *asr_name,
                        int32_t position,
                        const char *stats_line);

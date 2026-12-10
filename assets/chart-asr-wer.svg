@@ -1,88 +1,69 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="435" viewBox="0 0 900 435" role="img" aria-label="CoreML Streaming ASR Word Error Rate Improvement">
-  <defs>
-    <linearGradient id="gradGreen" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#2ea043"/>
-      <stop offset="100%" stop-color="#3fb950"/>
-    </linearGradient>
-    <linearGradient id="gradRed" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#da3633"/>
-      <stop offset="100%" stop-color="#f85149"/>
-    </linearGradient>
-    <linearGradient id="gradGreenV" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#238636"/>
-      <stop offset="100%" stop-color="#3fb950"/>
-    </linearGradient>
-    <linearGradient id="gradRedV" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#b62324"/>
-      <stop offset="100%" stop-color="#f85149"/>
-    </linearGradient>
-    <linearGradient id="gradBlueV" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#1f6feb"/>
-      <stop offset="100%" stop-color="#58a6ff"/>
-    </linearGradient>
-  </defs>
-  <rect x="0.5" y="0.5" width="899" height="434" rx="14" fill="#0d1117" stroke="#263040" stroke-width="1"/>
-  <text x="32.0" y="42.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" text-anchor="start">CoreML Streaming ASR: 2.9× Fewer Word Errors</text>
-  <text x="32.0" y="65.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start">Runtime cache_drop_size=1 patch on Nemotron 0.6B CoreML INT8 — 400 LibriSpeech utts (8,633 words, M5 Pro)</text>
-  <rect x="668.0" y="24.0" width="200.0" height="28.0" rx="14.0" fill="#122b1d" stroke="#2ea043" stroke-width="1"/>
-  <text x="768.0" y="42.1" fill="#3fb950" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" text-anchor="middle">962 word errors eliminated</text>
-  <rect x="32" y="88" width="11" height="11" rx="3" fill="#f85149"/>
-  <text x="49.0" y="98.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" text-anchor="start">Raw CoreML Export (unpatched, 160ms)</text>
-  <rect x="312" y="88" width="11" height="11" rx="3" fill="#3fb950"/>
-  <text x="329.0" y="98.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" text-anchor="start">Cadent Fix (cache_drop=1, 15ms p99)</text>
-  <rect x="590" y="88" width="11" height="11" rx="3" fill="#58a6ff"/>
-  <text x="607.0" y="98.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" text-anchor="start">Optional ONNX CPU (560ms, 32ms p50)</text>
-  <line x1="76" y1="358.0" x2="864" y2="358.0" stroke="#1e2736" stroke-width="1"/>
-  <text x="64.0" y="362.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.2" font-weight="400" text-anchor="end">0%</text>
-  <line x1="76" y1="319.0" x2="864" y2="319.0" stroke="#1e2736" stroke-width="1"/>
-  <text x="64.0" y="323.0" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.2" font-weight="400" text-anchor="end">5%</text>
-  <line x1="76" y1="280.1" x2="864" y2="280.1" stroke="#1e2736" stroke-width="1"/>
-  <text x="64.0" y="284.1" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.2" font-weight="400" text-anchor="end">10%</text>
-  <line x1="76" y1="241.1" x2="864" y2="241.1" stroke="#1e2736" stroke-width="1"/>
-  <text x="64.0" y="245.1" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.2" font-weight="400" text-anchor="end">15%</text>
-  <line x1="76" y1="202.1" x2="864" y2="202.1" stroke="#1e2736" stroke-width="1"/>
-  <text x="64.0" y="206.1" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.2" font-weight="400" text-anchor="end">20%</text>
-  <line x1="76" y1="163.2" x2="864" y2="163.2" stroke="#1e2736" stroke-width="1"/>
-  <text x="64.0" y="167.2" fill="#6e7681" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.2" font-weight="400" text-anchor="end">25%</text>
-  <text x="26" y="245.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.2" font-weight="600" text-anchor="middle" transform="rotate(-90 26 245.0)">Micro-WER % (lower is better)</text>
-  <rect x="154.0" y="261.1" width="68" height="96.9" rx="6" fill="url(#gradRedV)"/>
-  <line x1="188.0" y1="252.2" x2="188.0" y2="271.3" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="183.0" y1="252.2" x2="193.0" y2="252.2" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="183.0" y1="271.3" x2="193.0" y2="271.3" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <text x="188.0" y="244.2" fill="#ff7b72" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" text-anchor="middle">12.44%</text>
-  <rect x="240.0" y="325.0" width="68" height="33.0" rx="6" fill="url(#gradGreenV)"/>
-  <line x1="274.0" y1="314.7" x2="274.0" y2="333.2" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="269.0" y1="314.7" x2="279.0" y2="314.7" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="269.0" y1="333.2" x2="279.0" y2="333.2" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <text x="274.0" y="306.7" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" text-anchor="middle">4.23%</text>
-  <rect x="326.0" y="340.5" width="68" height="17.5" rx="6" fill="url(#gradBlueV)"/>
-  <line x1="360.0" y1="336.6" x2="360.0" y2="344.2" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="355.0" y1="336.6" x2="365.0" y2="336.6" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="355.0" y1="344.2" x2="365.0" y2="344.2" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <text x="360.0" y="328.6" fill="#58a6ff" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" text-anchor="middle">2.25%</text>
-  <rect x="238.0" y="190.0" width="202.0" height="24.0" rx="12.0" fill="#122b1d" stroke="#2ea043" stroke-width="1"/>
-  <text x="339.0" y="205.8" fill="#3fb950" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">2.94× fewer errors (565 → 192)</text>
-  <text x="274.0" y="382.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle">LibriSpeech test-clean</text>
-  <text x="274.0" y="399.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" text-anchor="middle">200 utterances · 4,542 words · 4 speakers</text>
-  <rect x="536.0" y="168.5" width="68" height="189.5" rx="6" fill="url(#gradRedV)"/>
-  <line x1="570.0" y1="151.1" x2="570.0" y2="185.5" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="565.0" y1="151.1" x2="575.0" y2="151.1" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="565.0" y1="185.5" x2="575.0" y2="185.5" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <text x="570.0" y="143.1" fill="#ff7b72" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" text-anchor="middle">24.32%</text>
-  <rect x="622.0" y="280.7" width="68" height="77.3" rx="6" fill="url(#gradGreenV)"/>
-  <line x1="656.0" y1="264.3" x2="656.0" y2="294.3" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="651.0" y1="264.3" x2="661.0" y2="264.3" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="651.0" y1="294.3" x2="661.0" y2="294.3" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <text x="656.0" y="256.3" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" text-anchor="middle">9.92%</text>
-  <rect x="708.0" y="314.6" width="68" height="43.4" rx="6" fill="url(#gradBlueV)"/>
-  <line x1="742.0" y1="306.3" x2="742.0" y2="322.4" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="737.0" y1="306.3" x2="747.0" y2="306.3" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <line x1="737.0" y1="322.4" x2="747.0" y2="322.4" stroke="#f0f6fc" stroke-opacity="0.75" stroke-width="1.6"/>
-  <text x="742.0" y="298.3" fill="#58a6ff" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" text-anchor="middle">5.57%</text>
-  <rect x="632.0" y="168.0" width="202.0" height="24.0" rx="12.0" fill="#122b1d" stroke="#2ea043" stroke-width="1"/>
-  <text x="733.0" y="183.8" fill="#3fb950" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">2.45× fewer errors (995 → 406)</text>
-  <text x="656.0" y="382.0" fill="#f0f6fc" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle">LibriSpeech test-other</text>
-  <text x="656.0" y="399.0" fill="#8b949e" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" text-anchor="middle">200 utterances · 4,091 words · 3 speakers</text>
-  <line x1="76" y1="358" x2="864" y2="358" stroke="#263040" stroke-width="1.5"/>
-  <text x="32.0" y="421.0" fill="#6e7681" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start">Error bars show 95% utterance bootstrap CIs. Zero retraining or re-export — slices FP16 MLMultiArray caches in Objective-C.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="430" viewBox="0 0 900 430" role="img" aria-label="CoreML streaming ASR word error rate before and after cache_drop_size=1">
+  <!-- Surface: Workbench (DESIGN.md) -->
+  <rect x="0.5" y="0.5" width="899" height="429" rx="4" fill="#14120B" stroke="#2C2922" stroke-width="1"/>
+  <text x="28.0" y="40.0" fill="#EDECEC" font-family="'CursorGothic', 'Figtree', -apple-system, BlinkMacSystemFont, system-ui, sans-serif" font-size="22" font-weight="400" text-anchor="start" letter-spacing="-0.3px">CoreML streaming ASR: 2.9× fewer word errors</text>
+  <text x="28.0" y="62.0" fill="#989691" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="400" text-anchor="start">Nemotron 0.6B CoreML INT8 on 400 LibriSpeech utterances (8,633 words, M5 Pro).</text>
+  <rect x="678" y="22" width="194" height="26" rx="4" fill="#1B1913" stroke="#2C2922" stroke-width="1"/>
+  <circle cx="692" cy="35.0" r="3" fill="#F54E00"/>
+  <text x="703.0" y="39.0" fill="#EDECEC" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11.5" font-weight="400" text-anchor="start">−962 word errors total</text>
+  <line x1="28" y1="78" x2="872" y2="78" stroke="#2C2922" stroke-width="1"/>
+  <rect x="28" y="93" width="10" height="10" rx="2" fill="#B84A39"/>
+  <text x="44.0" y="102.0" fill="#989691" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="400" text-anchor="start">Unpatched CoreML export (160ms)</text>
+  <rect x="296" y="93" width="10" height="10" rx="2" fill="#34785C"/>
+  <text x="312.0" y="102.0" fill="#989691" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="400" text-anchor="start">Cadent cache_drop=1 patch (15ms p99 tail)</text>
+  <rect x="610" y="93" width="10" height="10" rx="2" fill="#65AFE0"/>
+  <text x="626.0" y="102.0" fill="#989691" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="400" text-anchor="start">ONNX CPU option (560ms, 32ms p50)</text>
+  <line x1="72" y1="354.0" x2="872" y2="354.0" stroke="#23201A" stroke-width="1"/>
+  <text x="62.0" y="357.5" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="end">0%</text>
+  <line x1="72" y1="316.1" x2="872" y2="316.1" stroke="#23201A" stroke-width="1"/>
+  <text x="62.0" y="319.6" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="end">5%</text>
+  <line x1="72" y1="278.1" x2="872" y2="278.1" stroke="#23201A" stroke-width="1"/>
+  <text x="62.0" y="281.6" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="end">10%</text>
+  <line x1="72" y1="240.2" x2="872" y2="240.2" stroke="#23201A" stroke-width="1"/>
+  <text x="62.0" y="243.7" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="end">15%</text>
+  <line x1="72" y1="202.3" x2="872" y2="202.3" stroke="#23201A" stroke-width="1"/>
+  <text x="62.0" y="205.8" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="end">20%</text>
+  <line x1="72" y1="164.3" x2="872" y2="164.3" stroke="#23201A" stroke-width="1"/>
+  <text x="62.0" y="167.8" fill="#6B6963" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="end">25%</text>
+  <text x="24" y="244.0" fill="#6B6963" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" transform="rotate(-90 24 244.0)">Micro-WER % (lower is better)</text>
+  <rect x="157.0" y="259.6" width="66" height="94.4" rx="2" fill="#B84A39"/>
+  <line x1="190.0" y1="251.0" x2="190.0" y2="269.6" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="185.5" y1="251.0" x2="194.5" y2="251.0" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="185.5" y1="269.6" x2="194.5" y2="269.6" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <text x="190.0" y="243.0" fill="#D66857" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="12" font-weight="400" text-anchor="middle">12.44%</text>
+  <rect x="241.0" y="321.9" width="66" height="32.1" rx="2" fill="#34785C"/>
+  <line x1="274.0" y1="311.8" x2="274.0" y2="329.9" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="269.5" y1="311.8" x2="278.5" y2="311.8" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="269.5" y1="329.9" x2="278.5" y2="329.9" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <text x="274.0" y="303.8" fill="#52A382" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="12" font-weight="400" text-anchor="middle">4.23%</text>
+  <rect x="325.0" y="336.9" width="66" height="17.1" rx="2" fill="#65AFE0"/>
+  <line x1="358.0" y1="333.2" x2="358.0" y2="340.6" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="353.5" y1="333.2" x2="362.5" y2="333.2" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="353.5" y1="340.6" x2="362.5" y2="340.6" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <text x="358.0" y="325.2" fill="#65AFE0" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="12" font-weight="400" text-anchor="middle">2.25%</text>
+  <rect x="244.0" y="190.0" width="186.0" height="24.0" rx="4" fill="#1B1913" stroke="#2C2922" stroke-width="1"/>
+  <text x="337.0" y="205.8" fill="#52A382" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.8" font-weight="400" text-anchor="middle">2.94× fewer · 565 → 192</text>
+  <text x="274.0" y="376.0" fill="#EDECEC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="400" text-anchor="middle">LibriSpeech test-clean</text>
+  <text x="274.0" y="392.0" fill="#989691" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="middle">200 utts · 4,542 words · 4 speakers</text>
+  <rect x="539.0" y="169.5" width="66" height="184.5" rx="2" fill="#B84A39"/>
+  <line x1="572.0" y1="152.6" x2="572.0" y2="186.0" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="567.5" y1="152.6" x2="576.5" y2="152.6" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="567.5" y1="186.0" x2="576.5" y2="186.0" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <text x="572.0" y="144.6" fill="#D66857" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="12" font-weight="400" text-anchor="middle">24.32%</text>
+  <rect x="623.0" y="278.7" width="66" height="75.3" rx="2" fill="#34785C"/>
+  <line x1="656.0" y1="262.8" x2="656.0" y2="291.9" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="651.5" y1="262.8" x2="660.5" y2="262.8" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="651.5" y1="291.9" x2="660.5" y2="291.9" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <text x="656.0" y="254.8" fill="#52A382" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="12" font-weight="400" text-anchor="middle">9.92%</text>
+  <rect x="707.0" y="311.7" width="66" height="42.3" rx="2" fill="#65AFE0"/>
+  <line x1="740.0" y1="303.7" x2="740.0" y2="319.3" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="735.5" y1="303.7" x2="744.5" y2="303.7" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <line x1="735.5" y1="319.3" x2="744.5" y2="319.3" stroke="#EDECEC" stroke-opacity="0.72" stroke-width="1.2"/>
+  <text x="740.0" y="295.7" fill="#65AFE0" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="12" font-weight="400" text-anchor="middle">5.57%</text>
+  <rect x="632.0" y="168.0" width="186.0" height="24.0" rx="4" fill="#1B1913" stroke="#2C2922" stroke-width="1"/>
+  <text x="725.0" y="183.8" fill="#52A382" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="10.8" font-weight="400" text-anchor="middle">2.45× fewer · 995 → 406</text>
+  <text x="656.0" y="376.0" fill="#EDECEC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="400" text-anchor="middle">LibriSpeech test-other</text>
+  <text x="656.0" y="392.0" fill="#989691" font-family="'Berkeley Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="400" text-anchor="middle">200 utts · 4,091 words · 3 speakers</text>
+  <line x1="72" y1="354" x2="872" y2="354" stroke="#2C2922" stroke-width="1"/>
+  <text x="28.0" y="416.0" fill="#6B6963" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="400" text-anchor="start">Whiskers: 95% utterance bootstrap CIs. Runtime FP16 MLMultiArray slice in objc/coreml_asr.m; no retraining or re-export.</text>
 </svg>

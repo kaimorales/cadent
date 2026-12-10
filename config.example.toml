@@ -2,10 +2,14 @@
 # or keep ./config.toml in the repo directory). Reload live via Menu Bar -> Reload Config.
 
 [hotkey]
-# Push-to-talk hold keys (double-tap within double_tap_ms latches hands-free recording).
-# Supported: fn, ralt, lalt, rcmd, lcmd, rctrl, lctrl, rshift, lshift, caps, f1..f20
+# "push_to_talk" (hold key to dictate, release to insert; double-tap latches hands-free)
+# "toggle"       (mute/unmute style: press once to start, press again to stop)
+mode = "push_to_talk"
+# Trigger keys (can also be changed live from Menu Bar -> Trigger key / Record custom key).
+# Supported: fn, ralt, lalt, rcmd, lcmd, rctrl, lctrl, rshift, lshift, caps, f1..f20, space,
+#            key:CODE, key:CODE+MODFLAGS, mouse:N
 triggers = ["fn", "ralt"]
-# Optional press-once toggle triggers (e.g. ["f18"])
+# Extra keys that always act as toggle even while mode = "push_to_talk" (e.g. ["f18"])
 toggle_triggers = []
 min_duration_ms = 200
 double_tap_ms = 380

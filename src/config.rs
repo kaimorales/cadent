@@ -22,11 +22,30 @@ pub struct Config {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HotkeyConfig {
+    /// "push_to_talk" (hold to speak, release to insert) | "toggle" (press to start / stop)
+    pub mode: String,
     pub triggers: Vec<String>,
     pub toggle_triggers: Vec<String>,
     pub min_duration_ms: u64,
     pub double_tap_ms: u64,
     pub hardware_only: bool,
+}
+
+impl HotkeyConfig {
+    pub fn is_toggle_mode(&self) -> bool {
+        self.mode.eq_ignore_ascii_case("toggle")
+    }
+
+    pub fn mode_code(&self) -> i32 {
+        if self.is_toggle_mode() { 1 } else { 0 }
+    }
+
+    pub fn primary_trigger(&self) -> String {
+        self.triggers
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "fn".into())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,6 +153,7 @@ impl Default for Config {
 impl Default for HotkeyConfig {
     fn default() -> Self {
         Self {
+            mode: "push_to_talk".into(),
             triggers: vec!["fn".into(), "ralt".into()],
             toggle_triggers: vec![],
             min_duration_ms: 200,
