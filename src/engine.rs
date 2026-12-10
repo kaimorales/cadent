@@ -7,11 +7,12 @@
 
 use crate::asr::{AsrBackend, build_asr_backend};
 use crate::audio::{AudioCapture, TARGET_SAMPLE_RATE};
-use crate::config::{Config, data_dir};
+use crate::config::{Config, HotkeyConfig, data_dir};
 use crate::context::{self, ScreenContext};
 use crate::ffi::{
-    FFMenuCallbacks, ff_app_stop, ff_menubar_init, ff_menubar_update, ff_overlay_hide,
-    ff_overlay_init, ff_overlay_set_position, ff_overlay_show_latched, ff_overlay_show_recording,
+    FFMenuCallbacks, ff_accessibility_trusted, ff_app_stop, ff_dispatch_main, ff_menubar_init,
+    ff_menubar_update, ff_open_accessibility_settings, ff_overlay_hide, ff_overlay_init,
+    ff_overlay_set_position, ff_overlay_show_latched, ff_overlay_show_recording,
     ff_overlay_show_working, show_toast, to_cstring,
 };
 use crate::history::History;
@@ -29,8 +30,10 @@ use tracing::{error, info, warn};
 
 pub enum EngineCmd {
     Hotkey(HotkeyEvent),
+    HotkeyReady,
     ToggleListening,
     ToggleLlm,
+    OpenAccessibility,
     PickHotkeyMode(i32),
     PickTrigger(String),
     RecordTrigger,
@@ -55,6 +58,7 @@ fn send_cmd(cmd: EngineCmd) {
 
 extern "C" fn cb_toggle_listening() { send_cmd(EngineCmd::ToggleListening); }
 extern "C" fn cb_toggle_llm() { send_cmd(EngineCmd::ToggleLlm); }
+extern "C" fn cb_open_accessibility() { send_cmd(EngineCmd::OpenAccessibility); }
 extern "C" fn cb_pick_hotkey_mode(mode: i32) { send_cmd(EngineCmd::PickHotkeyMode(mode)); }
 extern "C" fn cb_pick_trigger(spec: *const c_char) {
     if !spec.is_null() {
@@ -101,6 +105,7 @@ pub fn run_app(cfg: Config, cfg_path: PathBuf) -> anyhow::Result<()> {
     let cbs = FFMenuCallbacks {
         on_toggle_listening: Some(cb_toggle_listening),
         on_toggle_llm: Some(cb_toggle_llm),
+        on_open_accessibility: Some(cb_open_accessibility),
         on_pick_hotkey_mode: Some(cb_pick_hotkey_mode),
         on_pick_trigger: Some(cb_pick_trigger),
         on_record_trigger: Some(cb_record_trigger),
@@ -117,15 +122,16 @@ pub fn run_app(cfg: Config, cfg_path: PathBuf) -> anyhow::Result<()> {
         ff_overlay_set_position(cfg.overlay.position_code());
     }
 
-    // Install CGEventTap on main RunLoop (retry hint if Accessibility isn't granted yet)
+    // Install CGEventTap on main RunLoop; trigger native macOS Accessibility prompt if missing
     let (hk_tx, hk_rx) = unbounded::<HotkeyEvent>();
     let hotkey_handle = Arc::new(Mutex::new(HotkeyHandle::install(&cfg.hotkey, hk_tx.clone())));
-    if hotkey_handle.lock().unwrap().is_none() {
-        warn!("Accessibility permission missing — grant it in System Settings > Privacy & Security > Accessibility");
+    if hotkey_handle.lock().unwrap().is_none() || unsafe { ff_accessibility_trusted(0) == 0 } {
+        warn!("Accessibility permission missing — prompting via AXIsProcessTrustedWithOptions");
+        unsafe { ff_accessibility_trusted(1) };
         show_toast(
             "Accessibility permission needed",
             "Enable Cadent in Privacy & Security > Accessibility",
-            5.0,
+            6.0,
         );
     }
 
@@ -141,10 +147,12 @@ pub fn run_app(cfg: Config, cfg_path: PathBuf) -> anyhow::Result<()> {
 
     // Spawn the single-owner Engine actor thread
     let hk_arc = Arc::clone(&hotkey_handle);
+    let hk_tx_retry = hk_tx;
+    let cmd_tx_retry = cmd_tx;
     std::thread::Builder::new()
         .name("cadent-engine".into())
         .spawn(move || {
-            let mut actor = EngineActor::new(cfg, cfg_path, hk_arc);
+            let mut actor = EngineActor::new(cfg, cfg_path, hk_arc, hk_tx_retry, cmd_tx_retry);
             actor.run(cmd_rx);
         })?;
 
@@ -153,10 +161,36 @@ pub fn run_app(cfg: Config, cfg_path: PathBuf) -> anyhow::Result<()> {
     Ok(())
 }
 
+struct TapInstallCtx {
+    cfg: HotkeyConfig,
+    hk_tx: Sender<HotkeyEvent>,
+    hotkey: Arc<Mutex<Option<HotkeyHandle>>>,
+    cmd_tx: Sender<EngineCmd>,
+}
+
+extern "C" fn install_tap_on_main(raw: *mut std::ffi::c_void) {
+    if raw.is_null() {
+        return;
+    }
+    let ctx = unsafe { Box::from_raw(raw as *mut TapInstallCtx) };
+    let already_has = ctx.hotkey.lock().map(|g| g.is_some()).unwrap_or(false);
+    if already_has {
+        return;
+    }
+    if let Some(handle) = HotkeyHandle::install(&ctx.cfg, ctx.hk_tx) {
+        if let Ok(mut g) = ctx.hotkey.lock() {
+            *g = Some(handle);
+        }
+        let _ = ctx.cmd_tx.try_send(EngineCmd::HotkeyReady);
+    }
+}
+
 struct EngineActor {
     cfg: Config,
     cfg_path: PathBuf,
     hotkey: Arc<Mutex<Option<HotkeyHandle>>>,
+    hk_tx: Sender<HotkeyEvent>,
+    cmd_tx: Sender<EngineCmd>,
     audio: AudioCapture,
     asr: Option<Box<dyn AsrBackend>>,
     llm: StreamingLlmPipeline,
@@ -176,7 +210,13 @@ struct EngineActor {
 }
 
 impl EngineActor {
-    fn new(cfg: Config, cfg_path: PathBuf, hotkey: Arc<Mutex<Option<HotkeyHandle>>>) -> Self {
+    fn new(
+        cfg: Config,
+        cfg_path: PathBuf,
+        hotkey: Arc<Mutex<Option<HotkeyHandle>>>,
+        hk_tx: Sender<HotkeyEvent>,
+        cmd_tx: Sender<EngineCmd>,
+    ) -> Self {
         let history = History::open(&data_dir().join("cadent.db")).ok();
         let pipeline = FastPipeline::from_config(&cfg);
         let audio = AudioCapture::new(cfg.audio.clone());
@@ -186,6 +226,8 @@ impl EngineActor {
             cfg,
             cfg_path,
             hotkey,
+            hk_tx,
+            cmd_tx,
             audio,
             asr: None,
             llm,
@@ -241,7 +283,12 @@ impl EngineActor {
     }
 
     fn sync_menu(&self) {
-        let (code, label) = if !self.enabled {
+        let has_tap = self.hotkey.lock().map(|g| g.is_some()).unwrap_or(false);
+        let needs_ax = !has_tap || unsafe { ff_accessibility_trusted(0) == 0 };
+
+        let (code, label) = if !has_tap {
+            (5, "Accessibility permission needed".to_string())
+        } else if !self.enabled {
             (4, "Cadent — Paused".to_string())
         } else if let Some(err) = &self.last_error {
             (5, format!("Error: {}", &err[..err.len().min(42)]))
@@ -287,6 +334,7 @@ impl EngineActor {
                 c_label.as_ptr(),
                 if self.enabled { 1 } else { 0 },
                 if self.cfg.llm.enabled { 1 } else { 0 },
+                if needs_ax { 1 } else { 0 },
                 self.cfg.hotkey.mode_code(),
                 c_trig_spec.as_ptr(),
                 c_trig_label.as_ptr(),
@@ -322,13 +370,32 @@ impl EngineActor {
                 }
             }
         }
+        // Cleanly release CoreAudio, Metal LLM (prevents ggml_metal_rsets_free abort on exit), and ASR
         self.audio.close_stream();
+        self.llm.shutdown();
+        self.asr = None;
         unsafe { ff_app_stop() };
     }
 
     fn handle_cmd(&mut self, cmd: EngineCmd) -> bool {
         match cmd {
             EngineCmd::Hotkey(ev) => self.handle_hotkey(ev),
+            EngineCmd::HotkeyReady => {
+                let trig = format_trigger_label(&self.cfg.hotkey.primary_trigger());
+                let mode_str = if self.cfg.hotkey.is_toggle_mode() {
+                    "toggle"
+                } else {
+                    "push to talk"
+                };
+                show_toast("Cadent ready", &format!("{trig} · {mode_str}"), 2.2);
+                self.sync_menu();
+            }
+            EngineCmd::OpenAccessibility => {
+                unsafe {
+                    ff_accessibility_trusted(1);
+                    ff_open_accessibility_settings();
+                }
+            }
             EngineCmd::ToggleListening => {
                 self.enabled = !self.enabled;
                 if !self.enabled {
@@ -680,6 +747,19 @@ impl EngineActor {
     }
 
     fn on_slow_tick(&mut self) {
+        // Automatically attach CGEventTap on main RunLoop the instant Accessibility is granted
+        let has_tap = self.hotkey.lock().map(|g| g.is_some()).unwrap_or(false);
+        if !has_tap && unsafe { ff_accessibility_trusted(0) != 0 } {
+            let ctx = Box::new(TapInstallCtx {
+                cfg: self.cfg.hotkey.clone(),
+                hk_tx: self.hk_tx.clone(),
+                hotkey: Arc::clone(&self.hotkey),
+                cmd_tx: self.cmd_tx.clone(),
+            });
+            unsafe {
+                ff_dispatch_main(install_tap_on_main, Box::into_raw(ctx) as *mut std::ffi::c_void);
+            }
+        }
         if self.state != RunState::Idle {
             return;
         }

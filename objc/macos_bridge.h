@@ -14,6 +14,8 @@ void ff_app_run(void);
 void ff_app_stop(void);
 void ff_dispatch_main(void (*fn)(void *), void *ctx);
 void ff_free_str(char *s);
+int32_t ff_accessibility_trusted(int32_t prompt);
+void ff_open_accessibility_settings(void);
 
 /* ---- Frontmost App & Full Multi-Type Clipboard ---- */
 char *ff_frontmost_app_name(void);
@@ -31,6 +33,7 @@ void ff_clipboard_free(FFClipboardSnapshot *snap);
 typedef struct {
     void (*on_toggle_listening)(void);
     void (*on_toggle_llm)(void);
+    void (*on_open_accessibility)(void);
     void (*on_pick_hotkey_mode)(int32_t mode); /* 0=push_to_talk, 1=toggle */
     void (*on_pick_trigger)(const char *spec);
     void (*on_record_trigger)(void);
@@ -48,6 +51,7 @@ void ff_menubar_update(int32_t state,
                        const char *status_text,
                        int32_t listening,
                        int32_t llm_enabled,
+                       int32_t needs_accessibility,
                        int32_t hotkey_mode,
                        const char *trigger_spec,
                        const char *trigger_label,

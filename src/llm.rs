@@ -1004,13 +1004,16 @@ impl StreamingLlmPipeline {
             Ok((prepared, 0.0, false, 0))
         }
     }
-}
-
-impl Drop for StreamingLlmPipeline {
-    fn drop(&mut self) {
+    pub fn shutdown(&mut self) {
         let _ = self.tx.send(PipeJob::Shutdown);
         if let Some(h) = self.worker.take() {
             let _ = h.join();
         }
+    }
+}
+
+impl Drop for StreamingLlmPipeline {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }

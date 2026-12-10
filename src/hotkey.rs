@@ -26,6 +26,7 @@ type CGEventType = u32;
 
 const K_CG_SESSION_EVENT_TAP: u32 = 1;
 const K_CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
+const K_CG_EVENT_TAP_OPTION_DEFAULT: u32 = 0;
 const K_CG_EVENT_TAP_OPTION_LISTEN_ONLY: u32 = 1;
 
 const K_CG_EVENT_KEY_DOWN: CGEventType = 10;
@@ -471,6 +472,7 @@ struct TapState {
     tx: Sender<HotkeyEvent>,
     tap_port: CFMachPortRef,
     down: bool,
+    active_mod_idx: Option<usize>,
     latched: bool,
     swallow_release: bool,
     down_at: Option<Instant>,
@@ -486,6 +488,7 @@ impl TapState {
         if self.external_cancel_latch.swap(false, Ordering::AcqRel) {
             self.latched = false;
             self.down = false;
+            self.active_mod_idx = None;
         }
     }
 
@@ -676,34 +679,62 @@ extern "C" fn tap_callback(
             let flags = unsafe { CGEventGetFlags(event) };
             let keycode =
                 unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
-            let mut matched: Option<(bool, bool, bool)> = None; // (is_down, is_toggle, is_caps)
-            for m in &cfg_guard.mods {
-                if let Some(wk) = m.want_key {
-                    if keycode != wk {
-                        continue;
+
+            if let Some(idx) = state.active_mod_idx {
+                if let Some(m) = cfg_guard.mods.get(idx) {
+                    let still_down = (flags & m.mask) != 0;
+                    if !still_down {
+                        let is_toggle = m.is_toggle;
+                        state.active_mod_idx = None;
+                        drop(cfg_guard);
+                        if is_toggle {
+                            state.down = false;
+                        } else if state.down {
+                            state.on_release(min_dur, dbl_tap);
+                        }
                     }
-                } else if (flags & m.mask) == 0 && !state.down {
+                    return event;
+                } else {
+                    state.active_mod_idx = None;
+                }
+            }
+
+            let mut matched: Option<(usize, bool, bool, bool)> = None;
+            for (idx, m) in cfg_guard.mods.iter().enumerate() {
+                if m.is_caps {
+                    if keycode == KEY_CAPS {
+                        matched = Some((idx, (flags & FLAG_CAPS) != 0, m.is_toggle, true));
+                        break;
+                    }
                     continue;
                 }
-                matched = Some(((flags & m.mask) != 0, m.is_toggle, m.is_caps));
-                break;
+                if let Some(wk) = m.want_key {
+                    if keycode == wk && (flags & m.mask) != 0 {
+                        matched = Some((idx, true, m.is_toggle, false));
+                        break;
+                    }
+                } else if (keycode == KEY_FN || keycode == 0) && (flags & m.mask) != 0 {
+                    matched = Some((idx, true, m.is_toggle, false));
+                    break;
+                }
             }
             drop(cfg_guard);
-            if let Some((is_down, is_toggle, is_caps)) = matched {
+            if let Some((idx, is_down, is_toggle, is_caps)) = matched {
                 if is_caps && is_toggle {
-                    // Caps Lock fires one FLAGS_CHANGED per physical tap
                     state.on_toggle_press();
-                } else if is_toggle {
+                } else if is_caps {
                     if is_down && !state.down {
-                        state.down = true;
-                        state.on_toggle_press();
+                        state.on_press();
                     } else if !is_down && state.down {
-                        state.down = false;
+                        state.on_release(min_dur, dbl_tap);
                     }
-                } else if is_down && !state.down {
+                } else if is_toggle {
+                    state.active_mod_idx = Some(idx);
+                    state.down = true;
+                    state.on_toggle_press();
+                } else {
+                    state.active_mod_idx = Some(idx);
                     state.on_press();
-                } else if !is_down && state.down {
-                    state.on_release(min_dur, dbl_tap);
                 }
             }
         }
@@ -790,6 +821,7 @@ impl HotkeyHandle {
             tx,
             tap_port: std::ptr::null_mut(),
             down: false,
+            active_mod_idx: None,
             latched: false,
             swallow_release: false,
             down_at: None,
@@ -807,16 +839,30 @@ impl HotkeyHandle {
             | (1u64 << K_CG_EVENT_OTHER_MOUSE_DOWN)
             | (1u64 << K_CG_EVENT_OTHER_MOUSE_UP);
 
-        let tap_port = unsafe {
+        // Prefer Default tap (uses Accessibility — the same single toggle needed for auto-paste).
+        // Fall back to ListenOnly if Accessibility isn't granted yet but Input Monitoring is.
+        let mut tap_port = unsafe {
             CGEventTapCreate(
                 K_CG_SESSION_EVENT_TAP,
                 K_CG_HEAD_INSERT_EVENT_TAP,
-                K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
+                K_CG_EVENT_TAP_OPTION_DEFAULT,
                 mask,
                 tap_callback,
                 state_ptr as *mut c_void,
             )
         };
+        if tap_port.is_null() {
+            tap_port = unsafe {
+                CGEventTapCreate(
+                    K_CG_SESSION_EVENT_TAP,
+                    K_CG_HEAD_INSERT_EVENT_TAP,
+                    K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
+                    mask,
+                    tap_callback,
+                    state_ptr as *mut c_void,
+                )
+            };
+        }
 
         if tap_port.is_null() {
             unsafe { drop(Box::from_raw(state_ptr)) };
@@ -869,30 +915,7 @@ impl HotkeyHandle {
     }
 
     pub fn check_accessibility() -> bool {
-        extern "C" fn noop(
-            _: CGEventTapProxy,
-            _: CGEventType,
-            ev: CGEventRef,
-            _: *mut c_void,
-        ) -> CGEventRef {
-            ev
-        }
-        unsafe {
-            let tap = CGEventTapCreate(
-                K_CG_SESSION_EVENT_TAP,
-                K_CG_HEAD_INSERT_EVENT_TAP,
-                K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
-                1u64 << K_CG_EVENT_FLAGS_CHANGED,
-                noop,
-                std::ptr::null_mut(),
-            );
-            if tap.is_null() {
-                false
-            } else {
-                CFRelease(tap);
-                true
-            }
-        }
+        unsafe { crate::ffi::ff_accessibility_trusted(0) != 0 }
     }
 }
 

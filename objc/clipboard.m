@@ -1,10 +1,30 @@
 #import <Cocoa/Cocoa.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <stdlib.h>
 #import <string.h>
 #import "macos_bridge.h"
 
 void ff_free_str(char *s) {
     free(s);
+}
+
+int32_t ff_accessibility_trusted(int32_t prompt) {
+    @autoreleasepool {
+        if (prompt) {
+            NSDictionary *opts = @{(__bridge id)kAXTrustedCheckOptionPrompt: @YES};
+            return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts) ? 1 : 0;
+        }
+        return AXIsProcessTrusted() ? 1 : 0;
+    }
+}
+
+void ff_open_accessibility_settings(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
+        if (url) {
+            [[NSWorkspace sharedWorkspace] openURL:url];
+        }
+    });
 }
 
 char *ff_frontmost_app_name(void) {

@@ -27,6 +27,7 @@ pub struct FFCoreMLNemotron {
 pub struct FFMenuCallbacks {
     pub on_toggle_listening: Option<extern "C" fn()>,
     pub on_toggle_llm: Option<extern "C" fn()>,
+    pub on_open_accessibility: Option<extern "C" fn()>,
     pub on_pick_hotkey_mode: Option<extern "C" fn(i32)>,
     pub on_pick_trigger: Option<extern "C" fn(*const c_char)>,
     pub on_record_trigger: Option<extern "C" fn()>,
@@ -70,6 +71,8 @@ unsafe extern "C" {
     pub fn ff_app_stop();
     pub fn ff_dispatch_main(func: extern "C" fn(*mut c_void), ctx: *mut c_void);
     pub fn ff_free_str(s: *mut c_char);
+    pub fn ff_accessibility_trusted(prompt: i32) -> i32;
+    pub fn ff_open_accessibility_settings();
 
     // Frontmost app & full multi-type clipboard
     pub fn ff_frontmost_app_name() -> *mut c_char;
@@ -88,6 +91,7 @@ unsafe extern "C" {
         status_text: *const c_char,
         listening: i32,
         llm_enabled: i32,
+        needs_accessibility: i32,
         hotkey_mode: i32,
         trigger_spec: *const c_char,
         trigger_label: *const c_char,

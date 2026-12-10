@@ -765,6 +765,7 @@ void ff_overlay_hide(void) {
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, strong) NSMenuItem *statusRow;
 @property (nonatomic, strong) NSMenuItem *statsRow;
+@property (nonatomic, strong) NSMenuItem *axItem;
 @property (nonatomic, strong) NSMenuItem *listenItem;
 @property (nonatomic, strong) NSMenuItem *llmItem;
 @property (nonatomic, strong) NSMenuItem *modeParent;
@@ -798,6 +799,11 @@ static FFMenuController *g_menu = nil;
     _statsRow = [[NSMenuItem alloc] initWithTitle:@"0 dictations" action:nil keyEquivalent:@""];
     _statsRow.enabled = NO;
     [menu addItem:_statsRow];
+
+    _axItem = [[NSMenuItem alloc] initWithTitle:@"Grant Accessibility permission…" action:@selector(onOpenAccessibility:) keyEquivalent:@""];
+    _axItem.target = self;
+    _axItem.hidden = YES;
+    [menu addItem:_axItem];
 
     [menu addItem:[NSMenuItem separatorItem]];
 
@@ -948,6 +954,7 @@ static FFMenuController *g_menu = nil;
 
 - (void)onToggleListen:(id)s  { (void)s; if (self.cbs.on_toggle_listening) self.cbs.on_toggle_listening(); }
 - (void)onToggleLlm:(id)s     { (void)s; if (self.cbs.on_toggle_llm) self.cbs.on_toggle_llm(); }
+- (void)onOpenAccessibility:(id)s { (void)s; if (self.cbs.on_open_accessibility) self.cbs.on_open_accessibility(); }
 - (void)onPickMode:(NSMenuItem *)it {
     if (self.cbs.on_pick_hotkey_mode) self.cbs.on_pick_hotkey_mode((int32_t)it.tag);
 }
@@ -980,6 +987,7 @@ void ff_menubar_update(int32_t state,
                        const char *status_text,
                        int32_t listening,
                        int32_t llm_enabled,
+                       int32_t needs_accessibility,
                        int32_t hotkey_mode,
                        const char *trigger_spec,
                        const char *trigger_label,
@@ -996,6 +1004,7 @@ void ff_menubar_update(int32_t state,
         [g_menu applyIconForState:state];
         g_menu.statusRow.title = st;
         if (stats.length > 0) g_menu.statsRow.title = stats;
+        g_menu.axItem.hidden = (needs_accessibility == 0);
         g_menu.listenItem.state = listening ? NSControlStateValueOn : NSControlStateValueOff;
         g_menu.llmItem.state = llm_enabled ? NSControlStateValueOn : NSControlStateValueOff;
 
