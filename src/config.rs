@@ -301,7 +301,59 @@ pub fn models_dir() -> PathBuf {
     if local.exists() {
         return local;
     }
+    // When launched as Cadent.app from Finder (cwd = /), prefer <repo>/models beside the bundle if present
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(4) {
+            let cand = ancestor.join("models");
+            if cand.exists() {
+                return cand;
+            }
+        }
+    }
     data_dir().join("models")
+}
+
+/// All candidate model directories (local, beside Cadent.app, and Application Support).
+pub fn all_model_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !dirs.iter().any(|d| d == &p) {
+            dirs.push(p);
+        }
+    };
+    if let Ok(p) = std::env::var("CADENT_MODELS") {
+        push_unique(PathBuf::from(p));
+    }
+    push_unique(PathBuf::from("models"));
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(4) {
+            let cand = ancestor.join("models");
+            if cand.exists() {
+                push_unique(cand);
+            }
+        }
+    }
+    push_unique(data_dir().join("models"));
+    dirs
+}
+
+/// Discover all `.gguf` LLM files across candidate model directories (deduplicated by filename).
+pub fn discover_gguf_paths() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in all_model_dirs() {
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("gguf")
+                    && !out.iter().any(|x: &PathBuf| x.file_name() == p.file_name())
+                {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    out
 }
 
 pub fn resolve_model_path(rel_or_abs: &str) -> PathBuf {
@@ -309,17 +361,10 @@ pub fn resolve_model_path(rel_or_abs: &str) -> PathBuf {
     if p.is_absolute() {
         return p.to_path_buf();
     }
-    let local = PathBuf::from("models").join(p);
-    if local.exists() {
-        return local;
-    }
-    // When launched as Cadent.app from Finder (cwd = /), also check <repo>/models beside the bundle
-    if let Ok(exe) = std::env::current_exe() {
-        for ancestor in exe.ancestors().skip(1).take(4) {
-            let cand = ancestor.join("models").join(p);
-            if cand.exists() {
-                return cand;
-            }
+    for dir in all_model_dirs() {
+        let cand = dir.join(p);
+        if cand.exists() {
+            return cand;
         }
     }
     models_dir().join(p)

@@ -7,18 +7,19 @@
 
 use crate::asr::{AsrBackend, build_asr_backend};
 use crate::audio::{AudioCapture, TARGET_SAMPLE_RATE};
-use crate::config::{Config, data_dir};
+use crate::config::{Config, data_dir, discover_gguf_paths, models_dir};
 use crate::context::{self, ScreenContext};
 use crate::ffi::{
     FFMenuCallbacks, ff_accessibility_trusted, ff_app_stop, ff_dispatch_main, ff_menubar_init,
-    ff_menubar_update, ff_open_accessibility_settings, ff_overlay_hide, ff_overlay_init,
-    ff_overlay_set_position, ff_overlay_show_latched, ff_overlay_show_recording,
+    ff_menubar_set_models, ff_menubar_update, ff_open_accessibility_settings, ff_overlay_hide,
+    ff_overlay_init, ff_overlay_set_position, ff_overlay_show_latched, ff_overlay_show_recording,
     ff_overlay_show_working, show_toast, to_cstring,
 };
 use crate::history::History;
 use crate::hotkey::{HotkeyEvent, HotkeyHandle, format_trigger_label};
 use crate::inject::{self, DeliveryMethod};
 use crate::llm::StreamingLlmPipeline;
+use crate::models::{self, DownloadOutcome};
 use crate::pipeline::FastPipeline;
 use crossbeam_channel::{Receiver, Sender, select, tick, unbounded};
 use std::ffi::CStr;
@@ -38,6 +39,11 @@ pub enum EngineCmd {
     PickTrigger(String),
     RecordTrigger,
     PickAsr(String),
+    PickLlmModel(String),
+    DownloadPreset(String),
+    DownloadProgress(String),
+    DownloadFinished(Result<DownloadOutcome, String>),
+    OpenModelsDir,
     PickPosition(i32),
     CopyLast,
     EditConfig,
@@ -73,6 +79,19 @@ extern "C" fn cb_pick_asr(name: *const c_char) {
         send_cmd(EngineCmd::PickAsr(s));
     }
 }
+extern "C" fn cb_pick_llm_model(name: *const c_char) {
+    if !name.is_null() {
+        let s = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+        send_cmd(EngineCmd::PickLlmModel(s));
+    }
+}
+extern "C" fn cb_download_preset(id: *const c_char) {
+    if !id.is_null() {
+        let s = unsafe { CStr::from_ptr(id) }.to_string_lossy().into_owned();
+        send_cmd(EngineCmd::DownloadPreset(s));
+    }
+}
+extern "C" fn cb_open_models_dir() { send_cmd(EngineCmd::OpenModelsDir); }
 extern "C" fn cb_pick_pos(pos: i32) { send_cmd(EngineCmd::PickPosition(pos)); }
 extern "C" fn cb_copy_last() { send_cmd(EngineCmd::CopyLast); }
 extern "C" fn cb_edit_config() { send_cmd(EngineCmd::EditConfig); }
@@ -110,6 +129,9 @@ pub fn run_app(cfg: Config, cfg_path: PathBuf) -> anyhow::Result<()> {
         on_pick_trigger: Some(cb_pick_trigger),
         on_record_trigger: Some(cb_record_trigger),
         on_pick_asr: Some(cb_pick_asr),
+        on_pick_llm_model: Some(cb_pick_llm_model),
+        on_download_preset: Some(cb_download_preset),
+        on_open_models_dir: Some(cb_open_models_dir),
         on_pick_position: Some(cb_pick_pos),
         on_copy_last: Some(cb_copy_last),
         on_edit_config: Some(cb_edit_config),
@@ -196,6 +218,7 @@ struct EngineActor {
     audio_samples_this_press: usize,
     last_text: String,
     last_error: Option<String>,
+    downloading: Option<String>,
     pending_ctx_rx: Option<crossbeam_channel::Receiver<ScreenContext>>,
     latest_ctx: ScreenContext,
     pending_clip_rx: Option<crossbeam_channel::Receiver<inject::PreSnapshot>>,
@@ -231,6 +254,7 @@ impl EngineActor {
             audio_samples_this_press: 0,
             last_text: String::new(),
             last_error: None,
+            downloading: None,
             pending_ctx_rx: None,
             latest_ctx: ScreenContext::default(),
             pending_clip_rx: None,
@@ -244,9 +268,36 @@ impl EngineActor {
             if let Err(e) = actor.llm.ensure_loaded() {
                 warn!("initial LLM load failed: {e}");
             }
+        } else if !models::is_preset_installed("recommended") && discover_gguf_paths().is_empty() {
+            show_toast(
+                "Models not installed",
+                "Menu Bar → Models → Recommended stack",
+                5.0,
+            );
         }
         actor.sync_menu();
+        actor.sync_models_menu();
         actor
+    }
+
+    fn sync_models_menu(&self) {
+        let ggufs: Vec<std::ffi::CString> = discover_gguf_paths()
+            .into_iter()
+            .filter_map(|p| p.file_name().map(|n| to_cstring(&n.to_string_lossy())))
+            .collect();
+        let ptrs: Vec<*const c_char> = ggufs.iter().map(|c| c.as_ptr()).collect();
+        let active = to_cstring(&self.cfg.llm.model_path);
+        let mask = models::installed_presets_mask();
+        let dl = to_cstring(self.downloading.as_deref().unwrap_or(""));
+        unsafe {
+            ff_menubar_set_models(
+                ptrs.as_ptr(),
+                ptrs.len() as i32,
+                active.as_ptr(),
+                mask,
+                dl.as_ptr(),
+            );
+        }
     }
 
     fn load_asr(&mut self) {
@@ -279,7 +330,9 @@ impl EngineActor {
         let has_tap = self.hotkey.lock().map(|hk| hk.has_cg_tap()).unwrap_or(false);
         let needs_ax = !ax_ok || !has_tap;
 
-        let (code, label) = if !self.enabled {
+        let (code, label) = if let Some(dl) = &self.downloading {
+            (3, dl.clone())
+        } else if !self.enabled {
             (4, "Cadent — Paused".to_string())
         } else if let Some(err) = &self.last_error {
             (5, format!("Error: {}", &err[..err.len().min(42)]))
@@ -474,6 +527,94 @@ impl EngineActor {
                     self.sync_menu();
                 }
             }
+            EngineCmd::PickLlmModel(filename) => {
+                if self.state == RunState::Idle {
+                    self.cfg.llm.model_path = filename.clone();
+                    self.cfg.llm.enabled = true;
+                    let _ = self.cfg.save_to(&self.cfg_path);
+                    self.llm.update_config(&self.cfg);
+                    if self.llm.is_model_available() {
+                        if let Err(e) = self.llm.ensure_loaded() {
+                            warn!("LLM reload failed: {e}");
+                            show_toast("Model load failed", &e.to_string(), 3.0);
+                        } else {
+                            show_toast("LLM model", &filename, 1.8);
+                        }
+                    }
+                    self.sync_menu();
+                    self.sync_models_menu();
+                }
+            }
+            EngineCmd::DownloadPreset(preset_id) => {
+                if self.downloading.is_some() {
+                    show_toast("Download in progress", self.downloading.as_deref().unwrap_or(""), 1.8);
+                    return true;
+                }
+                let status = format!("Downloading {preset_id}…");
+                self.downloading = Some(status.clone());
+                show_toast("Downloading models", &preset_id, 2.4);
+                self.sync_menu();
+                self.sync_models_menu();
+
+                let tx = self.cmd_tx.clone();
+                std::thread::Builder::new()
+                    .name("cadent-model-dl".into())
+                    .spawn(move || {
+                        let res = models::download_preset(&preset_id, |msg| {
+                            let _ = tx.try_send(EngineCmd::DownloadProgress(msg));
+                        });
+                        let _ = tx.send(EngineCmd::DownloadFinished(
+                            res.map_err(|e| e.to_string()),
+                        ));
+                    })
+                    .ok();
+            }
+            EngineCmd::DownloadProgress(msg) => {
+                self.downloading = Some(msg);
+                self.sync_menu();
+                self.sync_models_menu();
+            }
+            EngineCmd::DownloadFinished(res) => {
+                self.downloading = None;
+                match res {
+                    Ok(out) => {
+                        let mut reload_asr = false;
+                        let mut reload_llm = false;
+                        if let Some(asr) = out.activate_asr {
+                            self.cfg.asr.engine = asr;
+                            reload_asr = true;
+                        }
+                        if let Some(llm) = out.activate_llm {
+                            self.cfg.llm.model_path = llm;
+                            self.cfg.llm.enabled = true;
+                            reload_llm = true;
+                        }
+                        let _ = self.cfg.save_to(&self.cfg_path);
+                        if reload_asr && self.state == RunState::Idle {
+                            self.load_asr();
+                        }
+                        if reload_llm {
+                            self.llm.update_config(&self.cfg);
+                            if let Err(e) = self.llm.ensure_loaded() {
+                                warn!("downloaded LLM load failed: {e}");
+                            }
+                        }
+                        info!("model preset downloaded & activated: {}", out.preset_id);
+                        show_toast("Model ready", &out.label, 2.5);
+                    }
+                    Err(e) => {
+                        error!("model download failed: {e}");
+                        show_toast("Download failed", &e, 3.5);
+                    }
+                }
+                self.sync_menu();
+                self.sync_models_menu();
+            }
+            EngineCmd::OpenModelsDir => {
+                let dir = models_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::process::Command::new("open").arg(&dir).spawn();
+            }
             EngineCmd::PickPosition(pos) => {
                 self.cfg.overlay.position = match pos {
                     1 => "left",
@@ -518,6 +659,7 @@ impl EngineActor {
                         }
                         show_toast("Config reloaded", "", 1.4);
                         self.sync_menu();
+                        self.sync_models_menu();
                     }
                     Err(e) => {
                         warn!("config reload failed: {e}");

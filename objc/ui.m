@@ -773,6 +773,7 @@ void ff_overlay_hide(void) {
 @property (nonatomic, strong) NSMenuItem *triggerParent;
 @property (nonatomic, strong) NSArray<NSMenuItem *> *triggerItems;
 @property (nonatomic, strong) NSMenuItem *customTriggerItem;
+@property (nonatomic, strong) NSMenu *modelsSub;
 @property (nonatomic, strong) NSArray<NSMenuItem *> *asrItems;
 @property (nonatomic, strong) NSArray<NSMenuItem *> *posItems;
 @property (nonatomic, assign) FFMenuCallbacks cbs;
@@ -877,6 +878,13 @@ static FFMenuController *g_menu = nil;
     _triggerItems = trigArr;
     [menu addItem:_triggerParent];
 
+    /* Models submenu: auto-discovered .gguf switcher + 1-click curated downloads */
+    NSMenuItem *modelsParent = [[NSMenuItem alloc] initWithTitle:@"Models" action:nil keyEquivalent:@""];
+    _modelsSub = [[NSMenu alloc] initWithTitle:@"Models"];
+    modelsParent.submenu = _modelsSub;
+    [menu addItem:modelsParent];
+    [self rebuildModelsMenu:@[] activeLlm:@"" installedMask:0 downloadingText:@""];
+
     /* ASR engine submenu */
     NSMenuItem *asrParent = [[NSMenuItem alloc] initWithTitle:@"Speech engine" action:nil keyEquivalent:@""];
     NSMenu *asrSub = [[NSMenu alloc] initWithTitle:@"Speech engine"];
@@ -931,7 +939,102 @@ static FFMenuController *g_menu = nil;
     return self;
 }
 
+- (void)rebuildModelsMenu:(NSArray<NSString *> *)ggufs
+                activeLlm:(NSString *)activeLlm
+            installedMask:(int32_t)mask
+          downloadingText:(NSString *)dlText {
+    [self.modelsSub removeAllItems];
+
+    NSMenuItem *llmHdr = [[NSMenuItem alloc] initWithTitle:@"Local LLM (.gguf)" action:nil keyEquivalent:@""];
+    llmHdr.enabled = NO;
+    [self.modelsSub addItem:llmHdr];
+
+    if (ggufs.count == 0) {
+        NSMenuItem *empty = [[NSMenuItem alloc] initWithTitle:@"No .gguf models in models folder" action:nil keyEquivalent:@""];
+        empty.enabled = NO;
+        [self.modelsSub addItem:empty];
+    } else {
+        NSString *activeBase = activeLlm.lastPathComponent;
+        for (NSString *fname in ggufs) {
+            NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:fname action:@selector(onPickLlmModel:) keyEquivalent:@""];
+            it.target = self;
+            it.representedObject = fname;
+            if ([fname isEqualToString:activeBase] || [fname isEqualToString:activeLlm]) {
+                it.state = NSControlStateValueOn;
+            }
+            [self.modelsSub addItem:it];
+        }
+    }
+
+    [self.modelsSub addItem:[NSMenuItem separatorItem]];
+
+    BOOL busy = (dlText.length > 0);
+    NSString *dlHdrTitle = busy ? dlText : @"Download curated models";
+    NSMenuItem *dlHdr = [[NSMenuItem alloc] initWithTitle:dlHdrTitle action:nil keyEquivalent:@""];
+    dlHdr.enabled = NO;
+    [self.modelsSub addItem:dlHdr];
+
+    NSArray<NSArray *> *catalog = @[
+        @[@"recommended", @"Recommended stack — Nemotron ANE + Qwen2.5 1.5B (1.5 GB)", @(1 << 0)],
+        @[@"llm-turbo",   @"Lightweight LLM — Qwen2.5 0.5B Q4 (463 MB)",               @(1 << 1)],
+        @[@"llm-q8",      @"High-precision LLM — Qwen2.5 1.5B Q8 (1.56 GB)",           @(1 << 2)],
+        @[@"asr-onnx",    @"High-accuracy ASR — Nemotron 0.6B ONNX (891 MB)",          @(1 << 3)],
+    ];
+    for (NSArray *entry in catalog) {
+        NSString *pid = entry[0];
+        NSString *lbl = entry[1];
+        int32_t bit = [entry[2] intValue];
+        BOOL installed = ((mask & bit) != 0);
+        NSString *title = installed ? [NSString stringWithFormat:@"%@ · installed", lbl] : lbl;
+        NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:title action:@selector(onDownloadPreset:) keyEquivalent:@""];
+        it.target = self;
+        it.representedObject = pid;
+        it.state = installed ? NSControlStateValueOn : NSControlStateValueOff;
+        it.enabled = !busy;
+        [self.modelsSub addItem:it];
+    }
+
+    [self.modelsSub addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *openDir = [[NSMenuItem alloc] initWithTitle:@"Open models folder…" action:@selector(onOpenModelsDir:) keyEquivalent:@""];
+    openDir.target = self;
+    [self.modelsSub addItem:openDir];
+}
+
+- (NSImage *)cadentMarkTemplateImage {
+    NSSize sz = NSMakeSize(18.0, 18.0);
+    NSImage *img = [NSImage imageWithSize:sz flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        (void)dstRect;
+        NSGraphicsContext *gc = [NSGraphicsContext currentContext];
+        CGContextRef ctx = gc.CGContext;
+        CGContextSaveGState(ctx);
+        /* Two concentric acoustic arcs split by a clean 42-deg diagonal gap */
+        CGContextSetStrokeColorWithColor(ctx, [[NSColor blackColor] CGColor]);
+        CGContextSetLineWidth(ctx, 2.1);
+        CGFloat cx = 9.0, cy = 9.0;
+        CGFloat a0 = 0.78, a1 = 3.92, gap = 0.24;
+        for (int ri = 0; ri < 2; ri++) {
+            CGFloat r = (ri == 0) ? 6.8 : 3.5;
+            CGFloat g = (ri == 0) ? gap : gap * 1.45;
+            CGContextBeginPath(ctx);
+            CGContextAddArc(ctx, cx, cy, r, a0 + g, a1 - g, 0);
+            CGContextStrokePath(ctx);
+            CGContextBeginPath(ctx);
+            CGContextAddArc(ctx, cx, cy, r, a1 + g, a0 + (CGFloat)(2.0 * M_PI) - g, 0);
+            CGContextStrokePath(ctx);
+        }
+        CGContextRestoreGState(ctx);
+        return YES;
+    }];
+    img.template = YES;
+    return img;
+}
+
 - (void)applyIconForState:(int32_t)state {
+    if (state == 0) {
+        self.statusItem.button.image = [self cadentMarkTemplateImage];
+        self.statusItem.button.title = @"";
+        return;
+    }
     NSString *sym = @"waveform";
     switch (state) {
         case 1: sym = @"waveform.circle.fill"; break;
@@ -943,7 +1046,7 @@ static FFMenuController *g_menu = nil;
     }
     NSImage *img = [NSImage imageWithSystemSymbolName:sym accessibilityDescription:@"Cadent"];
     if (!img && state == 3) {
-        img = [NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"Cadent"];
+        img = [self cadentMarkTemplateImage];
     }
     if (img) {
         img.template = YES;
@@ -968,6 +1071,15 @@ static FFMenuController *g_menu = nil;
 - (void)onPickAsr:(NSMenuItem *)it {
     if (self.cbs.on_pick_asr) self.cbs.on_pick_asr([it.title UTF8String]);
 }
+- (void)onPickLlmModel:(NSMenuItem *)it {
+    NSString *f = it.representedObject;
+    if (self.cbs.on_pick_llm_model && f) self.cbs.on_pick_llm_model([f UTF8String]);
+}
+- (void)onDownloadPreset:(NSMenuItem *)it {
+    NSString *pid = it.representedObject;
+    if (self.cbs.on_download_preset && pid) self.cbs.on_download_preset([pid UTF8String]);
+}
+- (void)onOpenModelsDir:(id)s { (void)s; if (self.cbs.on_open_models_dir) self.cbs.on_open_models_dir(); }
 - (void)onPickPos:(NSMenuItem *)it {
     if (self.cbs.on_pick_position) self.cbs.on_pick_position((int32_t)it.tag);
 }
@@ -1039,5 +1151,26 @@ void ff_menubar_update(int32_t state,
         for (NSMenuItem *it in g_menu.posItems) {
             it.state = (it.tag == position) ? NSControlStateValueOn : NSControlStateValueOff;
         }
+    });
+}
+
+void ff_menubar_set_models(const char *const *gguf_names,
+                           int32_t gguf_count,
+                           const char *active_llm,
+                           int32_t installed_mask,
+                           const char *downloading_text) {
+    NSMutableArray<NSString *> *list = [NSMutableArray arrayWithCapacity:(NSUInteger)(gguf_count > 0 ? gguf_count : 0)];
+    if (gguf_names && gguf_count > 0) {
+        for (int32_t i = 0; i < gguf_count; i++) {
+            if (gguf_names[i]) {
+                [list addObject:[NSString stringWithUTF8String:gguf_names[i]]];
+            }
+        }
+    }
+    NSString *active = active_llm ? [NSString stringWithUTF8String:active_llm] : @"";
+    NSString *dl = downloading_text ? [NSString stringWithUTF8String:downloading_text] : @"";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!g_menu) return;
+        [g_menu rebuildModelsMenu:list activeLlm:active installedMask:installed_mask downloadingText:dl];
     });
 }

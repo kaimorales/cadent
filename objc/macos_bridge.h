@@ -45,6 +45,9 @@ typedef struct {
     void (*on_pick_trigger)(const char *spec);
     void (*on_record_trigger)(void);
     void (*on_pick_asr)(const char *name);
+    void (*on_pick_llm_model)(const char *filename);
+    void (*on_download_preset)(const char *preset_id);
+    void (*on_open_models_dir)(void);
     void (*on_pick_position)(int32_t pos);
     void (*on_copy_last)(void);
     void (*on_edit_config)(void);
@@ -65,6 +68,11 @@ void ff_menubar_update(int32_t state,
                        const char *asr_name,
                        int32_t position,
                        const char *stats_line);
+void ff_menubar_set_models(const char *const *gguf_names,
+                           int32_t gguf_count,
+                           const char *active_llm,
+                           int32_t installed_mask,
+                           const char *downloading_text);
 
 /* ---- Floating Pill Overlay ---- */
 /* pos: 0=bottom, 1=left, 2=right */

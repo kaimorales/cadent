@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/cadent-icon.svg" alt="Cadent icon" width="76" height="76" />
+
 # Cadent
 
 An ultrafast, 100% local dictation tool for Mac.
@@ -117,6 +119,7 @@ Measured on an **Apple M5 Pro (48 GB)** running macOS 27.2 and Homebrew `llama.c
 - **Instant auto-paste and clipboard fallback** — replaces selected text or inserts at the caret in ~0.5–1.5 ms via direct `AXSelectedText` (native controls) or zero-sleep `Cmd+V` with background clipboard pre-snapshotting (browsers, Electron, terminals). If no text field is focused, the transcript copies automatically to your clipboard.
 - **Minimal native HUD** — flat 4px warm-dark AppKit HUD with live RMS audio bars, elapsed time, and directional transcribing state.
 - **16 GB Mac friendly** — automatic idle LLM unload frees unified memory after inactivity.
+- **Model-agnostic LLM + 1-click curated downloads** — drop any `llama.cpp`-compatible `.gguf` into `models/` and switch live from **Menu Bar → Models**, or download the curated recommended stack (`Nemotron 0.6B CoreML` + `Qwen2.5-1.5B-Q4_K_M`), lightweight `0.5B`, high-precision `Q8_0`, or `Nemotron ONNX` directly from the menu bar.
 - **Hot-reloadable `config.toml`** — copy [`config.example.toml`](config.example.toml) to `~/Library/Application Support/cadent/config.toml` (or `./config.toml`) and click **Menu Bar → Reload config** to change ASR engines (`nemotron-ane`, `nemotron`, `parakeet`, `parakeet-eou`, `apple`), GGUF models, writing style (`formal`, `casual`, `very_casual`), custom dictionary spellings, and voice snippets.
 
 ---

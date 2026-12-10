@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Cadent app icon">
+  <!-- Pure monochrome white-on-black geometric acoustic rings with diagonal negative-space cut -->
+  <defs>
+    <mask id="slashCut">
+      <rect width="1024" height="1024" fill="white"/>
+      <line x1="196" y1="794" x2="828" y2="230" stroke="black" stroke-width="60"/>
+    </mask>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#0A0A0A"/>
+  <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="6"/>
+  <g mask="url(#slashCut)">
+    <circle cx="512" cy="512" r="244" fill="none" stroke="#FFFFFF" stroke-width="68"/>
+    <circle cx="512" cy="512" r="116" fill="none" stroke="#FFFFFF" stroke-width="68"/>
+  </g>
+</svg>

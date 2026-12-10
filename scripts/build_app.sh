@@ -7,6 +7,7 @@ APP="$ROOT/Cadent.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
 FRAMEWORKS="$CONTENTS/Frameworks"
+RESOURCES="$CONTENTS/Resources"
 
 echo "==> Building Cadent release binary..."
 cd "$ROOT"
@@ -14,8 +15,11 @@ cargo build --release
 
 echo "==> Assembling $APP..."
 rm -rf "$APP"
-mkdir -p "$MACOS" "$FRAMEWORKS"
+mkdir -p "$MACOS" "$FRAMEWORKS" "$RESOURCES"
 cp "$ROOT/target/release/cadent" "$MACOS/cadent"
+if [[ -f "$ROOT/assets/AppIcon.icns" ]]; then
+  cp "$ROOT/assets/AppIcon.icns" "$RESOURCES/AppIcon.icns"
+fi
 
 # Bundle Homebrew llama.cpp + ggml dylibs so Cadent.app is self-contained
 for lib in /opt/homebrew/lib/libllama*.dylib /opt/homebrew/lib/libggml*.dylib; do
@@ -44,6 +48,8 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
   <string>0.1.0</string>
   <key>CFBundleExecutable</key>
   <string>cadent</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>LSMinimumSystemVersion</key>

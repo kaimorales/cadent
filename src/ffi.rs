@@ -32,6 +32,9 @@ pub struct FFMenuCallbacks {
     pub on_pick_trigger: Option<extern "C" fn(*const c_char)>,
     pub on_record_trigger: Option<extern "C" fn()>,
     pub on_pick_asr: Option<extern "C" fn(*const c_char)>,
+    pub on_pick_llm_model: Option<extern "C" fn(*const c_char)>,
+    pub on_download_preset: Option<extern "C" fn(*const c_char)>,
+    pub on_open_models_dir: Option<extern "C" fn()>,
     pub on_pick_position: Option<extern "C" fn(i32)>,
     pub on_copy_last: Option<extern "C" fn()>,
     pub on_edit_config: Option<extern "C" fn()>,
@@ -107,6 +110,13 @@ unsafe extern "C" {
         asr_name: *const c_char,
         position: i32,
         stats_line: *const c_char,
+    );
+    pub fn ff_menubar_set_models(
+        gguf_names: *const *const c_char,
+        gguf_count: i32,
+        active_llm: *const c_char,
+        installed_mask: i32,
+        downloading_text: *const c_char,
     );
 
     // Floating pill overlay

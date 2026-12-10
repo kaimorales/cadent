@@ -9,6 +9,7 @@ mod history;
 mod hotkey;
 mod inject;
 mod llm;
+mod models;
 mod pipeline;
 
 use crate::config::{Config, models_dir, resolve_model_path};

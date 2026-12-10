@@ -501,21 +501,7 @@ fn eval_llm_case(case: &LlmCase, output: &str, cfg: &crate::config::LlmConfig) -
 }
 
 pub fn discover_gguf_models() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for dir in [PathBuf::from("models"), models_dir()] {
-        if let Ok(rd) = std::fs::read_dir(&dir) {
-            for ent in rd.flatten() {
-                let p = ent.path();
-                if p.extension().and_then(|e| e.to_str()) == Some("gguf")
-                    && !out.iter().any(|x: &PathBuf| x.file_name() == p.file_name())
-                {
-                    out.push(p);
-                }
-            }
-        }
-    }
-    out.sort();
-    out
+    crate::config::discover_gguf_paths()
 }
 
 pub fn run_llm_bench(cfg: &Config, explicit_models: &[PathBuf], runs: usize) -> Result<()> {
