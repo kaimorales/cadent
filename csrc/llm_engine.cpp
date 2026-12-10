@@ -1,5 +1,6 @@
 #include "llm_engine.h"
 #include "llama.h"
+#include "ggml-backend.h"
 
 #include <algorithm>
 #include <atomic>
@@ -13,6 +14,9 @@
 #endif
 #if defined(__APPLE__)
 #include <mach/mach.h>
+#include <mach-o/dyld.h>
+#include <sys/stat.h>
+#include <limits.h>
 #endif
 
 uint64_t ff_process_phys_footprint_bytes(void) {
@@ -43,6 +47,30 @@ void ff_llm_global_init(void) {
     bool expected = false;
     if (initialized.compare_exchange_strong(expected, true)) {
         llama_log_set(quiet_log_cb, nullptr);
+#if defined(__APPLE__)
+        // If running from a bundled .app that ships ggml dynamic backend plugins
+        // (.so) inside Contents/Frameworks, load them from the bundle before
+        // llama_backend_init() so libggml never queries a build-host Cellar path.
+        uint32_t exe_size = 0;
+        _NSGetExecutablePath(nullptr, &exe_size);
+        if (exe_size > 0) {
+            std::string exe_buf(exe_size, '\0');
+            if (_NSGetExecutablePath(&exe_buf[0], &exe_size) == 0) {
+                char resolved[PATH_MAX];
+                const char *real = realpath(exe_buf.c_str(), resolved);
+                std::string exe_path = real ? std::string(real) : exe_buf;
+                auto slash = exe_path.find_last_of('/');
+                if (slash != std::string::npos) {
+                    std::string fw_dir = exe_path.substr(0, slash) + "/../Frameworks";
+                    struct stat st;
+                    std::string probe = fw_dir + "/libggml-metal.so";
+                    if (stat(probe.c_str(), &st) == 0) {
+                        ggml_backend_load_all_from_path(fw_dir.c_str());
+                    }
+                }
+            }
+        }
+#endif
         llama_backend_init();
     }
 }

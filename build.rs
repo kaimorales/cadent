@@ -27,11 +27,14 @@ fn main() {
         .compile("cadent_objc");
 
     // 2. C++ llama.cpp Metal engine (KV-cache prefix pinning + n-gram prompt-lookup speculative decode)
-    let brew_prefix = env::var("HOMEBREW_PREFIX")
+    println!("cargo:rerun-if-env-changed=CADENT_LLAMA_PREFIX");
+    println!("cargo:rerun-if-env-changed=HOMEBREW_PREFIX");
+    let llama_prefix = env::var("CADENT_LLAMA_PREFIX")
+        .or_else(|_| env::var("HOMEBREW_PREFIX"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("/opt/homebrew"));
-    let include_dir = brew_prefix.join("include");
-    let lib_dir = brew_prefix.join("lib");
+    let include_dir = llama_prefix.join("include");
+    let lib_dir = llama_prefix.join("lib");
 
     cc::Build::new()
         .cpp(true)

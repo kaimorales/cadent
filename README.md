@@ -8,7 +8,8 @@ An ultrafast, 100% local dictation tool for Mac.
 
 Rust, C++/Metal, and thin Objective-C. Zero Swift, zero Python, zero Electron, zero cloud.
 
-[![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-14120b?style=flat-square&logo=apple&logoColor=edecec)](#quick-start)
+[![Download v0.1.0](https://img.shields.io/badge/download-v0.1.0%20arm64-f54e00?style=flat-square&logo=apple&logoColor=edecec)](https://github.com/kaimorales/cadent/releases/latest)
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-14120b?style=flat-square)](#quick-start)
 [![Stack](https://img.shields.io/badge/stack-Rust%20%2B%20C%2B%2B%2FMetal%20%2B%20ObjC-26251e?style=flat-square)](#how-cadent-improves-these-models)
 [![Offline](https://img.shields.io/badge/runtime-100%25%20local-34785c?style=flat-square)](#features)
 [![License: MIT](https://img.shields.io/badge/license-MIT-26251e?style=flat-square)](LICENSE)
@@ -33,6 +34,22 @@ CoreML streaming speech recognition runs on the Apple Neural Engine while `llama
 
 ## Quick start
 
+### Download (Apple Silicon, macOS 14+)
+
+No Homebrew, Xcode, or Rust required. `Cadent.app` bundles `llama.cpp` and its Metal/CPU/BLAS backends directly.
+
+1. Download **[Cadent-v0.1.0-arm64.zip](https://github.com/kaimorales/cadent/releases/download/v0.1.0/Cadent-v0.1.0-arm64.zip)** from [Releases](https://github.com/kaimorales/cadent/releases/latest), unzip it, and move `Cadent.app` to `/Applications`.
+2. Because `v0.1.0` is ad-hoc signed (not Apple-notarized), clear the download quarantine flag once before first launch:
+
+```bash
+xattr -cr /Applications/Cadent.app
+open /Applications/Cadent.app
+```
+
+3. Open the menu bar icon → **Models** → **Download recommended stack (~1.5 GB)** to fetch `Nemotron 0.6B CoreML` + `Qwen2.5-1.5B-Q4_K_M` into `~/Library/Application Support/cadent/models` (or pick the smaller `0.5B` / higher-precision `Q8_0` presets, or drop any `.gguf` into that folder).
+
+### Build from source
+
 **Requirements:** Apple Silicon Mac (16 GB+ RAM), macOS 14+, [Rust](https://rustup.rs/), and [Homebrew](https://brew.sh/).
 
 ```bash
@@ -46,16 +63,18 @@ brew install llama.cpp
 #    Pass --turbo for a smaller ~1.07 GB stack (Qwen2.5-0.5B)
 ./scripts/download_models.sh
 
-# 3. Build and ad-hoc codesign Cadent.app
+# 3. Build and bundle a self-contained Cadent.app
 ./scripts/build_app.sh
 
 # 4. Launch
 open Cadent.app
 ```
 
-Grant **Microphone** and **Accessibility** permissions when prompted (**System Settings → Privacy & Security**). From the menu bar you can pick any **Trigger key** (`Fn`, `Right Option`, `Left Option`, `Right Command`, `Right Control`, `F18`, `F19`, or **Record custom key…** for any modifier, shortcut combo, or side mouse button) and switch between **Push to talk** (hold to speak) and **Toggle (mute / unmute)** (press to start, press again to stop).
+### Permissions and trigger setup
 
-Verify your local setup anytime with `./target/release/cadent doctor`.
+Grant **Microphone** and **Accessibility** permissions when prompted (**System Settings → Privacy & Security**). From the menu bar you can pick any **Trigger key** (`Option + Space`, `Fn`, `Right Option`, `Left Option`, `Right Command`, `Right Control`, `F18`, `F19`, or **Record custom key…** for any modifier, shortcut combo, or side mouse button) and switch between **Push to talk** (hold to speak) and **Toggle (mute / unmute)** (press to start, press again to stop).
+
+Verify your local setup anytime with `/Applications/Cadent.app/Contents/MacOS/cadent doctor`.
 
 ---
 
