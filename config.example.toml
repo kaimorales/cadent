@@ -83,8 +83,10 @@ timeout_ms = 40
 apps_denied = ["1Password", "Keychain Access", "Terminal", "Ghostty", "iTerm2"]
 
 [output]
-# Direct AXSelectedText insertion (~1-3ms, zero clipboard touch) with multi-type Cmd+V fallback
-prefer_ax_insert = true
+# Instant Cmd+V with background clipboard pre-snapshotting is default (~0.5-1.5ms) and works
+# reliably in native, Electron, Chromium, and web editors. Set true only to opt into AXSelectedText
+# for native AppKit text controls.
+prefer_ax_insert = false
 restore_clipboard = true
 trailing_space = true
 scrub_unicode = true

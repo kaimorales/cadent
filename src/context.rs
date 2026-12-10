@@ -225,6 +225,11 @@ pub struct FocusedTarget {
 impl FocusedTarget {
     /// Instant direct replacement of selected text (or insert at caret) using the
     /// already-fetched AXUIElementRef (~0.5–1.5 ms, zero extra focus IPC, zero clipboard touch).
+    ///
+    /// Never falls back to Cmd+V once `AXUIElementSetAttributeValue` returns success:
+    /// async text controls (Electron/Chromium/WebKit/SwiftUI) commit AX mutations across
+    /// process IPC after returning 0, so re-reading AXSelectedTextRange immediately and
+    /// falling back to Cmd+V causes double-pasting.
     pub fn try_ax_insert(&self, text: &str) -> bool {
         if !self.can_ax_insert {
             return false;
@@ -235,19 +240,8 @@ impl FocusedTarget {
         let el = owned.0 as AXUIElementRef;
         unsafe {
             let attr = cf_str("AXSelectedText");
-            let before_range = ax_attr_range(el, "AXSelectedTextRange");
             let val = cf_str(text);
-            if AXUIElementSetAttributeValue(el, attr.0, val.0) != K_AX_ERROR_SUCCESS {
-                return false;
-            }
-            // Verify caret/selection actually moved (catches controls that return 0 but ignore AX writes)
-            if let (Some(b), Some(a)) = (before_range, ax_attr_range(el, "AXSelectedTextRange")) {
-                let expected_delta = text.encode_utf16().count() as isize;
-                if a.location == b.location && a.length == b.length && expected_delta > 0 {
-                    return false;
-                }
-            }
-            true
+            AXUIElementSetAttributeValue(el, attr.0, val.0) == K_AX_ERROR_SUCCESS
         }
     }
 }
@@ -346,13 +340,17 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
             };
         }
 
-        // 3. Direct AXSelectedText fast path (native standard text controls only —
-        //    Electron/WebArea often return success without updating React/ProseMirror state).
-        let is_native_text =
-            role == "AXTextArea" || role == "AXTextField" || role == "AXSearchField";
+        // 3. Direct AXSelectedText fast path (strictly native AppKit text controls only —
+        //    Chromium/Electron/WebKit controls expose AXTextArea with AXDOMClassList /
+        //    AXDOMIdentifier and apply AX writes asynchronously, which breaks React/ProseMirror
+        //    or races with fallback Cmd+V).
+        let is_web_dom = ax_copy_attr(el, "AXDOMClassList").is_ok()
+            || ax_copy_attr(el, "AXDOMIdentifier").is_ok();
+        let is_native_text = !is_web_dom
+            && (role == "AXTextArea" || role == "AXTextField" || role == "AXSearchField");
         let can_ax_insert = prefer_ax_insert && is_native_text && has_settable_sel;
         info!(
-            "ax_probe: app={app_name} role={role} editable={editable} settable={has_settable_sel} -> no_text=false can_ax={can_ax_insert}"
+            "ax_probe: app={app_name} role={role} web_dom={is_web_dom} editable={editable} settable={has_settable_sel} -> no_text=false can_ax={can_ax_insert}"
         );
 
         // 3. Read caret/selection boundary context on this same AXUIElementRef

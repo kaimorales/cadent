@@ -242,7 +242,7 @@ impl Default for ContextConfig {
 impl Default for OutputConfig {
     fn default() -> Self {
         Self {
-            prefer_ax_insert: true,
+            prefer_ax_insert: false,
             restore_clipboard: true,
             trailing_space: true,
             scrub_unicode: true,
