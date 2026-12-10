@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 use std::sync::{LazyLock, mpsc};
 use std::time::{Duration, Instant};
+use tracing::info;
 
 type AXUIElementRef = *mut c_void;
 type CFTypeRef = *const c_void;
@@ -172,12 +173,6 @@ const NON_TEXT_ROLES: &[&str] = &[
     "AXCheckBox",
     "AXRadioButton",
     "AXPopUpButton",
-    "AXStaticText",
-    "AXToolbar",
-    "AXTabGroup",
-    "AXSplitGroup",
-    "AXLink",
-    "AXHeading",
     "AXSlider",
     "AXDisclosureTriangle",
 ];
@@ -186,23 +181,33 @@ const CONTAINER_NON_TEXT_ROLES: &[&str] = &[
     "AXWindow",
     "AXApplication",
     "AXScrollArea",
+    "AXGroup",
+    "AXSplitGroup",
 ];
 
-/// Apps whose primary editing canvas reports AXWindow/AXGroup/AXScrollArea rather than AXTextArea.
-const CUSTOM_CANVAS_APPS: &[&str] = &[
-    "terminal",
-    "ghostty",
-    "iterm2",
-    "alacritty",
-    "wezterm",
-    "kitty",
-    "warp",
-    "zed",
-    "emacs",
-    "neovide",
-    "cursor",
-    "code",
-    "visual studio code",
+/// Apps where an unfocused/container element (Finder Desktop, Preview, System Settings, etc.)
+/// unambiguously means "no text field focused" -> auto-copy to clipboard instead of sending Cmd+V.
+/// Every other app (ChatGPT, Antigravity, Chrome, Slack, Cursor, Notes, terminals, etc.)
+/// still receives instant auto-paste even if SwiftUI/Electron reports AXScrollArea or NO_VALUE.
+const NON_EDITOR_APPS: &[&str] = &[
+    "finder",
+    "dock",
+    "preview",
+    "photos",
+    "music",
+    "tv",
+    "podcasts",
+    "system settings",
+    "system preferences",
+    "activity monitor",
+    "quicktime player",
+    "app store",
+    "calculator",
+    "weather",
+    "stocks",
+    "home",
+    "maps",
+    "launchpad",
 ];
 
 /// Single-IPC snapshot of the currently focused UI element for instant delivery.
@@ -275,25 +280,21 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
                 selected_starts_upper: false,
             };
         }
+        let low_app = app_name.trim().to_lowercase();
+        let is_non_editor_app = NON_EDITOR_APPS.iter().any(|&a| a == low_app);
+
         let focused = match ax_copy_attr(app_el.0 as AXUIElementRef, "AXFocusedUIElement") {
             Ok(v) => v,
-            Err(K_AX_ERROR_NO_VALUE) => {
-                // Nothing focused (e.g. Desktop, Finder background) unless custom canvas terminal/editor
-                let low = app_name.trim().to_lowercase();
-                let is_canvas = CUSTOM_CANVAS_APPS.iter().any(|&a| a == low);
+            Err(err) => {
+                // Only treat NO_VALUE as "no text box" for non-editor apps (Finder/Desktop/etc.);
+                // SwiftUI & Electron composers (ChatGPT, Antigravity, Slack) often return NO_VALUE.
+                let no_text = err == K_AX_ERROR_NO_VALUE && is_non_editor_app;
+                info!(
+                    "ax_probe: app={app_name} err={err} -> no_text={no_text} can_ax=false"
+                );
                 return FocusedTarget {
                     elem: None,
-                    no_text_target: !is_canvas,
-                    can_ax_insert: false,
-                    before: None,
-                    after_char: None,
-                    selected_starts_upper: false,
-                };
-            }
-            Err(_) => {
-                return FocusedTarget {
-                    elem: None,
-                    no_text_target: false,
+                    no_text_target: no_text,
                     can_ax_insert: false,
                     before: None,
                     after_char: None,
@@ -310,42 +311,49 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
         let has_settable_sel = AXUIElementIsAttributeSettable(el, sel_attr.0, &mut sel_settable)
             == K_AX_ERROR_SUCCESS
             && sel_settable;
+        let editable = ax_attr_bool(el, "AXEditable").unwrap_or(false);
 
-        // 1. Definite non-text UI element?
-        if NON_TEXT_ROLES.contains(&role.as_str()) {
-            let editable = ax_attr_bool(el, "AXEditable").unwrap_or(false);
-            if !editable && !has_settable_sel {
-                return FocusedTarget {
-                    elem: None,
-                    no_text_target: true,
-                    can_ax_insert: false,
-                    before: None,
-                    after_char: None,
-                    selected_starts_upper: false,
-                };
-            }
+        // 1. Definite non-text UI widget (buttons, lists, tables, menus, images)
+        if NON_TEXT_ROLES.contains(&role.as_str()) && !editable && !has_settable_sel {
+            info!(
+                "ax_probe: app={app_name} role={role} editable={editable} settable={has_settable_sel} -> no_text=true"
+            );
+            return FocusedTarget {
+                elem: None,
+                no_text_target: true,
+                can_ax_insert: false,
+                before: None,
+                after_char: None,
+                selected_starts_upper: false,
+            };
         }
-        if CONTAINER_NON_TEXT_ROLES.contains(&role.as_str()) {
-            let low = app_name.trim().to_lowercase();
-            let is_canvas = CUSTOM_CANVAS_APPS.iter().any(|&a| a == low);
-            let editable = ax_attr_bool(el, "AXEditable").unwrap_or(false);
-            if !is_canvas && !editable && !has_settable_sel {
-                return FocusedTarget {
-                    elem: None,
-                    no_text_target: true,
-                    can_ax_insert: false,
-                    before: None,
-                    after_char: None,
-                    selected_starts_upper: false,
-                };
-            }
+        // 2. Container element inside an explicit non-editor app (Finder Desktop, Preview, Settings)
+        if is_non_editor_app
+            && CONTAINER_NON_TEXT_ROLES.contains(&role.as_str())
+            && !editable
+            && !has_settable_sel
+        {
+            info!(
+                "ax_probe: app={app_name} role={role} non_editor=true -> no_text=true"
+            );
+            return FocusedTarget {
+                elem: None,
+                no_text_target: true,
+                can_ax_insert: false,
+                before: None,
+                after_char: None,
+                selected_starts_upper: false,
+            };
         }
 
-        // 2. Direct AXSelectedText fast path (native standard text controls only —
+        // 3. Direct AXSelectedText fast path (native standard text controls only —
         //    Electron/WebArea often return success without updating React/ProseMirror state).
         let is_native_text =
             role == "AXTextArea" || role == "AXTextField" || role == "AXSearchField";
         let can_ax_insert = prefer_ax_insert && is_native_text && has_settable_sel;
+        info!(
+            "ax_probe: app={app_name} role={role} editable={editable} settable={has_settable_sel} -> no_text=false can_ax={can_ax_insert}"
+        );
 
         // 3. Read caret/selection boundary context on this same AXUIElementRef
         let mut before = None;
