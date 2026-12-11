@@ -101,6 +101,8 @@ voice_transform = true
 position = "bottom"
 # Show quiet single-line live streaming transcript preview above the floating HUD while speaking
 live_preview = true
+# UI appearance: "system" | "light" | "dark"
+theme = "system"
 
 # Single-pass Aho-Corasick custom dictionary (also injected into LLM spellings)
 [[dictionary]]

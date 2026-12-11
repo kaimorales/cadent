@@ -92,6 +92,7 @@ unsafe extern "C" {
     pub fn ff_app_init();
     pub fn ff_app_run();
     pub fn ff_app_stop();
+    pub fn ff_theme_set(theme_code: i32);
     pub fn ff_dispatch_main(func: extern "C" fn(*mut c_void), ctx: *mut c_void);
     pub fn ff_free_str(s: *mut c_char);
     pub fn ff_accessibility_trusted(prompt: i32) -> i32;

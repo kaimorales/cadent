@@ -12,6 +12,8 @@ extern "C" {
 void ff_app_init(void);
 void ff_app_run(void);
 void ff_app_stop(void);
+void ff_theme_set(int32_t theme_code); /* 0=system, 1=light, 2=dark */
+int32_t ff_theme_is_dark(void);
 void ff_dispatch_main(void (*fn)(void *), void *ctx);
 void ff_free_str(char *s);
 int32_t ff_accessibility_trusted(int32_t prompt);
@@ -112,6 +114,7 @@ typedef struct {
 void ff_dashboard_init(const FFDashboardCallbacks *cbs);
 void ff_dashboard_show(int32_t tab);
 void ff_dashboard_update_json(const char *state_json);
+void ff_dashboard_theme_changed(void);
 
 /* ---- In-Process Apple On-Device Speech (SFSpeechRecognizer) ---- */
 typedef struct FFSpeechEngine FFSpeechEngine;

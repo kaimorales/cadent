@@ -14,8 +14,8 @@ use crate::ffi::{
     ff_dashboard_init, ff_dashboard_show, ff_dashboard_update_json, ff_dispatch_main,
     ff_menubar_init, ff_menubar_set_models, ff_menubar_update, ff_open_accessibility_settings,
     ff_overlay_hide, ff_overlay_init, ff_overlay_set_partial, ff_overlay_set_position,
-    ff_overlay_show_latched, ff_overlay_show_recording, ff_overlay_show_working, show_toast,
-    to_cstring,
+    ff_overlay_show_latched, ff_overlay_show_recording, ff_overlay_show_working, ff_theme_set,
+    show_toast, to_cstring,
 };
 use crate::history::History;
 use crate::hotkey::{HotkeyEvent, HotkeyHandle, format_trigger_label};
@@ -211,6 +211,7 @@ pub fn run_app(cfg: Config, cfg_path: PathBuf, open_window: bool) -> anyhow::Res
         on_open_accessibility: Some(cb_open_accessibility),
     };
     unsafe {
+        ff_theme_set(cfg.overlay.theme_code());
         ff_menubar_init(&cbs);
         ff_dashboard_init(&dash_cbs);
         ff_overlay_init(Some(cb_overlay_stop), Some(cb_overlay_cancel), Some(cb_overlay_copy));
@@ -411,6 +412,7 @@ impl EngineActor {
             "auto_app_profiles": self.cfg.style.auto_app_profiles,
             "voice_transform": self.cfg.output.voice_transform,
             "live_preview": self.cfg.overlay.live_preview,
+            "theme": self.cfg.overlay.theme,
             "style_preset": self.cfg.style.preset,
             "needs_accessibility": needs_ax,
             "gguf_models": gguf_models,
@@ -709,6 +711,14 @@ impl EngineActor {
                             hk.update_config(&self.cfg.hotkey);
                         }
                     }
+                    "theme" => {
+                        self.cfg.overlay.theme = match value.as_str() {
+                            "light" => "light".into(),
+                            "dark" => "dark".into(),
+                            _ => "system".into(),
+                        };
+                        unsafe { ff_theme_set(self.cfg.overlay.theme_code()) };
+                    }
                     _ => {}
                 }
                 let _ = self.cfg.save_to(&self.cfg_path);
@@ -937,7 +947,10 @@ impl EngineActor {
                         self.pipeline = FastPipeline::from_config(&self.cfg);
                         self.audio.update_config(self.cfg.audio.clone());
                         self.llm.update_config(&self.cfg);
-                        unsafe { ff_overlay_set_position(self.cfg.overlay.position_code()) };
+                        unsafe {
+                            ff_overlay_set_position(self.cfg.overlay.position_code());
+                            ff_theme_set(self.cfg.overlay.theme_code());
+                        };
                         if let Ok(hk) = self.hotkey.lock() {
                             hk.update_config(&self.cfg.hotkey);
                         }

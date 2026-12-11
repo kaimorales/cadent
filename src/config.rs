@@ -128,6 +128,8 @@ pub struct OverlayConfig {
     pub position: String, // "bottom" | "left" | "right"
     /// Show quiet 1-line live partial transcript on the floating HUD while speaking
     pub live_preview: bool,
+    /// UI theme: "system" | "light" | "dark"
+    pub theme: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -264,6 +266,7 @@ impl Default for OverlayConfig {
         Self {
             position: "bottom".into(),
             live_preview: true,
+            theme: "system".into(),
         }
     }
 }
@@ -273,6 +276,14 @@ impl OverlayConfig {
         match self.position.to_lowercase().as_str() {
             "left" => 1,
             "right" => 2,
+            _ => 0,
+        }
+    }
+
+    pub fn theme_code(&self) -> i32 {
+        match self.theme.to_lowercase().as_str() {
+            "light" => 1,
+            "dark" => 2,
             _ => 0,
         }
     }

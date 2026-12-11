@@ -1,8 +1,7 @@
 /* Surface: Workbench (DESIGN.md)
- * Warm dark workstation desktop app (#1B1913 canvas, #14120B surface/sidebar/cards,
- * #25221A active nav strip, #EDECEC ink, #EDECEC@60% muted, #EDECEC@10% 1px hairlines,
- * #F54E00 rare punctuation accent <1%, #34785C state teal-green, 4px radius,
- * weight-400 typography, mono readouts, sentence-case dry copy, flat chrome). */
+ * Supports both warm dark (#1B1913 / #14120B / #EDECEC) and warm paper light
+ * (#F2F1ED / #F7F7F4 / #26251E) themes with shared #F54E00 punctuation accent,
+ * #34785C state teal-green, soft rounded geometry, weight-400 SF Pro, flat chrome. */
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
@@ -14,23 +13,51 @@
  * Workbench color, typography & formatting helpers (DESIGN.md)
  * ========================================================================= */
 
+static inline BOOL dw_is_dark(void) {
+    return ff_theme_is_dark() != 0;
+}
+
 static inline NSColor *dw_rgb(int r, int g, int b, CGFloat a) {
     return [NSColor colorWithSRGBRed:(r / 255.0) green:(g / 255.0) blue:(b / 255.0) alpha:a];
 }
 
-static inline NSColor *dw_canvas(void)      { return dw_rgb(0x1B, 0x19, 0x13, 1.0); } /* #1B1913 */
-static inline NSColor *dw_surface(void)     { return dw_rgb(0x14, 0x12, 0x0B, 1.0); } /* #14120B */
-static inline NSColor *dw_nav_active(void)  { return dw_rgb(0x25, 0x22, 0x1A, 1.0); } /* active strip */
-static inline NSColor *dw_sel_fill(void)    { return dw_rgb(0x28, 0x24, 0x1C, 1.0); } /* active tile/seg */
-static inline NSColor *dw_input_bg(void)    { return dw_rgb(0x10, 0x0F, 0x09, 1.0); }
-static inline NSColor *dw_ink(CGFloat a)    { return dw_rgb(0xED, 0xEC, 0xEC, a); }   /* #EDECEC */
-static inline NSColor *dw_accent(CGFloat a) { return dw_rgb(0xF5, 0x4E, 0x00, a); }   /* #F54E00 rare */
-static inline NSColor *dw_green(CGFloat a)  { return dw_rgb(0x34, 0x78, 0x5C, a); }   /* #34785C state */
-static inline NSColor *dw_green_hi(CGFloat a){ return dw_rgb(0x4E, 0xA8, 0x7A, a); }  /* readable green ink */
-static inline NSColor *dw_red(CGFloat a)    { return dw_rgb(0xC9, 0x4A, 0x38, a); }   /* destructive/warn */
-static inline NSColor *dw_asr_col(void)     { return dw_rgb(0x9F, 0xBB, 0xE0, 0.90); } /* timeline read */
-static inline NSColor *dw_llm_col(void)     { return dw_rgb(0xDF, 0xA8, 0x8F, 0.90); } /* timeline think */
-static inline NSColor *dw_inj_col(void)     { return dw_rgb(0x9F, 0xC9, 0xA2, 0.90); } /* timeline search */
+static inline NSColor *dw_canvas(void) {
+    return dw_is_dark() ? dw_rgb(0x1B, 0x19, 0x13, 1.0) : dw_rgb(0xF2, 0xF1, 0xED, 1.0); /* #1B1913 / #F2F1ED */
+}
+static inline NSColor *dw_surface(void) {
+    return dw_is_dark() ? dw_rgb(0x14, 0x12, 0x0B, 1.0) : dw_rgb(0xF7, 0xF7, 0xF4, 1.0); /* #14120B / #F7F7F4 */
+}
+static inline NSColor *dw_nav_active(void) {
+    return dw_is_dark() ? dw_rgb(0x25, 0x22, 0x1A, 1.0) : dw_rgb(0xE6, 0xE5, 0xE0, 1.0); /* active strip */
+}
+static inline NSColor *dw_sel_fill(void) {
+    return dw_is_dark() ? dw_rgb(0x28, 0x24, 0x1C, 1.0) : dw_rgb(0xE6, 0xE5, 0xE0, 1.0); /* active tile/seg */
+}
+static inline NSColor *dw_input_bg(void) {
+    return dw_is_dark() ? dw_rgb(0x10, 0x0F, 0x09, 1.0) : dw_rgb(0xFF, 0xFF, 0xFF, 1.0);
+}
+static inline NSColor *dw_ink(CGFloat a) {
+    return dw_is_dark() ? dw_rgb(0xED, 0xEC, 0xEC, a) : dw_rgb(0x26, 0x25, 0x1E, a);     /* #EDECEC / #26251E */
+}
+static inline NSColor *dw_accent(CGFloat a) { return dw_rgb(0xF5, 0x4E, 0x00, a); }      /* #F54E00 rare */
+static inline NSColor *dw_green(CGFloat a) {
+    return dw_is_dark() ? dw_rgb(0x34, 0x78, 0x5C, a) : dw_rgb(0x2E, 0x7A, 0x5A, a);     /* #34785C state */
+}
+static inline NSColor *dw_green_hi(CGFloat a) {
+    return dw_is_dark() ? dw_rgb(0x4E, 0xA8, 0x7A, a) : dw_rgb(0x25, 0x6B, 0x4D, a);
+}
+static inline NSColor *dw_red(CGFloat a) {
+    return dw_is_dark() ? dw_rgb(0xC9, 0x4A, 0x38, a) : dw_rgb(0xC0, 0x39, 0x2B, a);
+}
+static inline NSColor *dw_asr_col(void) {
+    return dw_is_dark() ? dw_rgb(0x9F, 0xBB, 0xE0, 0.90) : dw_rgb(0x4F, 0x7E, 0xB3, 0.92);
+}
+static inline NSColor *dw_llm_col(void) {
+    return dw_is_dark() ? dw_rgb(0xDF, 0xA8, 0x8F, 0.90) : dw_rgb(0xC4, 0x78, 0x57, 0.92);
+}
+static inline NSColor *dw_inj_col(void) {
+    return dw_is_dark() ? dw_rgb(0x9F, 0xC9, 0xA2, 0.90) : dw_rgb(0x4E, 0x8F, 0x64, 0.92);
+}
 
 static inline NSFont *dw_display(CGFloat sz) {
     return [NSFont systemFontOfSize:sz weight:NSFontWeightRegular];
@@ -331,7 +358,8 @@ typedef enum {
     CGFloat w = 36.0, h = 20.0;
     NSRect track = NSMakeRect(round((self.bounds.size.width - w) * 0.5),
                               round((self.bounds.size.height - h) * 0.5), w, h);
-    NSColor *bg = self.on ? dw_green(self.hovered ? 1.0 : 0.92) : dw_nav_active();
+    NSColor *offBg = dw_is_dark() ? dw_nav_active() : dw_rgb(0xD6, 0xD3, 0xCB, 1.0);
+    NSColor *bg = self.on ? dw_green(self.hovered ? 1.0 : 0.92) : offBg;
     NSColor *bd = self.on ? dw_green_hi(0.55) : dw_ink(self.hovered ? 0.26 : 0.16);
     [bg set];
     [[NSBezierPath bezierPathWithRoundedRect:track xRadius:10.0 yRadius:10.0] fill];
@@ -343,7 +371,9 @@ typedef enum {
     CGFloat d = 14.0;
     CGFloat kx = self.on ? (NSMaxX(track) - d - 3.0) : (NSMinX(track) + 3.0);
     CGFloat ky = NSMinY(track) + 3.0;
-    [dw_ink(self.on ? 0.98 : 0.72) set];
+    NSColor *knob = self.on ? dw_rgb(0xFF, 0xFF, 0xFF, 0.98)
+                            : (dw_is_dark() ? dw_ink(0.72) : dw_rgb(0xFF, 0xFF, 0xFF, 0.96));
+    [knob set];
     [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(kx, ky, d, d)] fill];
 }
 @end
@@ -796,6 +826,96 @@ static NSScrollView *dw_make_text_box(NSRect frame, NSFont *font, NSColor *color
     return sv;
 }
 
+/* Compact 3-segment theme switcher (Auto / Light / Dark) */
+@interface DWThemeSegView : NSView
+@property (nonatomic, copy) NSString *activeTheme; /* "system" | "light" | "dark" */
+@property (nonatomic, assign) NSInteger hoverIdx;
+@property (nonatomic, copy) void (^onPick)(NSString *theme);
+@end
+
+@implementation DWThemeSegView
+- (instancetype)initWithFrame:(NSRect)f {
+    self = [super initWithFrame:f];
+    if (self) { _activeTheme = @"system"; _hoverIdx = -1; }
+    return self;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *a in [self.trackingAreas copy]) [self removeTrackingArea:a];
+    NSTrackingAreaOptions opts = NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil]];
+}
+- (NSInteger)indexAtPoint:(NSPoint)p {
+    if (!NSPointInRect(p, self.bounds)) return -1;
+    NSInteger idx = (NSInteger)floor(p.x / (self.bounds.size.width / 3.0));
+    return (idx >= 0 && idx < 3) ? idx : -1;
+}
+- (void)mouseMoved:(NSEvent *)e {
+    NSInteger idx = [self indexAtPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+    if (idx != self.hoverIdx) { self.hoverIdx = idx; [self setNeedsDisplay:YES]; }
+}
+- (void)mouseExited:(NSEvent *)e {
+    (void)e;
+    if (self.hoverIdx != -1) { self.hoverIdx = -1; [self setNeedsDisplay:YES]; }
+}
+- (void)mouseUp:(NSEvent *)e {
+    NSInteger idx = [self indexAtPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+    if (idx < 0 || !self.onPick) return;
+    NSArray<NSString *> *vals = @[@"system", @"light", @"dark"];
+    self.activeTheme = vals[(NSUInteger)idx];
+    [self setNeedsDisplay:YES];
+    self.onPick(self.activeTheme);
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = self.bounds;
+    [dw_canvas() set];
+    [[NSBezierPath bezierPathWithRoundedRect:b xRadius:7.0 yRadius:7.0] fill];
+    NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5) xRadius:6.5 yRadius:6.5];
+    edge.lineWidth = 1.0;
+    [dw_ink(0.11) set];
+    [edge stroke];
+
+    NSArray<NSString *> *labels = @[@"Auto", @"Light", @"Dark"];
+    NSArray<NSString *> *vals = @[@"system", @"light", @"dark"];
+    CGFloat segW = (b.size.width - 4.0) / 3.0;
+    for (NSInteger i = 0; i < 3; i++) {
+        BOOL active = [self.activeTheme isEqualToString:vals[(NSUInteger)i]];
+        NSRect r = NSMakeRect(2.0 + i * segW, 2.0, segW, b.size.height - 4.0);
+        if (active) {
+            [dw_surface() set];
+            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:5.0 yRadius:5.0] fill];
+            NSBezierPath *se = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 0.5, 0.5) xRadius:4.5 yRadius:4.5];
+            se.lineWidth = 1.0;
+            [dw_ink(0.14) set];
+            [se stroke];
+        } else if (i == self.hoverIdx) {
+            [dw_ink(0.05) set];
+            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:5.0 yRadius:5.0] fill];
+        }
+        NSDictionary *attrs = @{
+            NSFontAttributeName: dw_ui(11.0),
+            NSForegroundColorAttributeName: active ? dw_ink(0.96) : dw_ink(i == self.hoverIdx ? 0.78 : 0.52),
+        };
+        NSSize sz = [labels[(NSUInteger)i] sizeWithAttributes:attrs];
+        [labels[(NSUInteger)i] drawAtPoint:NSMakePoint(round(NSMidX(r) - sz.width * 0.5),
+                                                       round(NSMidY(r) - sz.height * 0.5))
+                            withAttributes:attrs];
+    }
+}
+@end
+
+/* Root view that reacts live when macOS System Appearance flips Light <-> Dark */
+@interface DWRootView : DWFlippedView
+@property (nonatomic, copy) void (^onAppearanceChanged)(void);
+@end
+@implementation DWRootView
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    if (self.onAppearanceChanged) self.onAppearanceChanged();
+}
+@end
+
 /* =========================================================================
  * Main Workbench Dashboard Window Controller
  * ========================================================================= */
@@ -806,8 +926,15 @@ static NSScrollView *dw_make_text_box(NSRect frame, NSFont *font, NSColor *color
 @property (nonatomic, assign) int32_t currentTab;
 @property (nonatomic, strong) NSDictionary *state;
 
-/* Sidebar controls */
+/* Sidebar & window chrome controls */
+@property (nonatomic, strong) DWRootView *rootView;
+@property (nonatomic, strong) DWFlippedView *railView;
+@property (nonatomic, strong) DWFlippedView *railHair;
+@property (nonatomic, strong) DWFlippedView *footHair;
+@property (nonatomic, strong) DWLogoView *logoView;
+@property (nonatomic, strong) NSTextField *brandLabel;
 @property (nonatomic, strong) NSArray<DWButton *> *navButtons;
+@property (nonatomic, strong) DWThemeSegView *themeSeg;
 @property (nonatomic, strong) DWFlippedView *sideStatusDot;
 @property (nonatomic, strong) NSTextField *sideStatusLabel;
 @property (nonatomic, strong) NSTextField *sideEngineLabel;
@@ -878,34 +1005,42 @@ static DWDashboardController *g_dash = nil;
     w.delegate = self;
     [w center];
 
-    NSAppearance *dark = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    if (dark) w.appearance = dark;
+    w.appearance = [NSApp appearance];
 
-    DWFlippedView *root = [[DWFlippedView alloc] initWithFrame:frame];
+    __weak typeof(self) weakSelf = self;
+    DWRootView *root = [[DWRootView alloc] initWithFrame:frame];
     root.bgColor = dw_canvas();
     root.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    root.onAppearanceChanged = ^{
+        [weakSelf refreshThemeAppearance];
+    };
     w.contentView = root;
+    self.rootView = root;
 
-    /* Left Workbench Navigation Rail (196px, #14120B, whisper-quiet 1px right hairline) */
+    /* Left Workbench Navigation Rail (196px) */
     CGFloat railW = 196.0;
     DWFlippedView *rail = [[DWFlippedView alloc] initWithFrame:NSMakeRect(0, 0, railW, frame.size.height)];
     rail.bgColor = dw_surface();
     rail.autoresizingMask = NSViewHeightSizable;
     [root addSubview:rail];
+    self.railView = rail;
 
     DWFlippedView *railHair = [[DWFlippedView alloc] initWithFrame:NSMakeRect(railW - 1.0, 0, 1.0, frame.size.height)];
     railHair.bgColor = dw_ink(0.10);
     railHair.autoresizingMask = NSViewHeightSizable;
     [rail addSubview:railHair];
+    self.railHair = railHair;
 
     /* Brand lockup below macOS traffic lights */
     DWLogoView *logo = [[DWLogoView alloc] initWithFrame:NSMakeRect(16.0, 40.0, 20.0, 20.0)];
     [rail addSubview:logo];
+    self.logoView = logo;
 
     NSTextField *brand = [NSTextField labelWithString:@"Cadent"];
     brand.attributedStringValue = dw_tracked(@"Cadent", dw_display(15.5), dw_ink(0.96), -0.2);
     brand.frame = NSMakeRect(42.0, 39.0, 138.0, 22.0);
     [rail addSubview:brand];
+    self.brandLabel = brand;
 
     /* Live status dot + status text */
     self.sideStatusDot = [[DWFlippedView alloc] initWithFrame:NSMakeRect(17.0, 72.0, 6.0, 6.0)];
@@ -929,18 +1064,28 @@ static DWDashboardController *g_dash = nil;
                                                 label:tabTitles[(NSUInteger)i]
                                                 style:DWBtnGhost];
         b.activeState = (i == self.currentTab);
-        __weak typeof(self) weakSelf = self;
         b.onClick = ^{ [weakSelf selectTab:(int32_t)i]; };
         [rail addSubview:b];
         [btns addObject:b];
     }
     self.navButtons = btns;
 
+    /* Compact 1-click Auto / Light / Dark switcher above footer */
+    self.themeSeg = [[DWThemeSegView alloc] initWithFrame:NSMakeRect(14.0, frame.size.height - 98.0, railW - 29.0, 26.0)];
+    self.themeSeg.autoresizingMask = NSViewMinYMargin;
+    self.themeSeg.onPick = ^(NSString *theme) {
+        if (weakSelf.cbs.on_set_string) {
+            weakSelf.cbs.on_set_string("theme", [theme UTF8String]);
+        }
+    };
+    [rail addSubview:self.themeSeg];
+
     /* Bottom engine readout */
     DWFlippedView *footHair = [[DWFlippedView alloc] initWithFrame:NSMakeRect(14.0, frame.size.height - 62.0, railW - 28.0, 1.0)];
     footHair.bgColor = dw_ink(0.08);
     footHair.autoresizingMask = NSViewMinYMargin;
     [rail addSubview:footHair];
+    self.footHair = footHair;
 
     self.sideEngineLabel = [NSTextField labelWithString:@"ASR  nemotron-ane\nLLM  Qwen2.5-1.5B"];
     self.sideEngineLabel.font = dw_num(11.0);
@@ -957,7 +1102,6 @@ static DWDashboardController *g_dash = nil;
     [root addSubview:self.contentHost];
 
     /* Keyboard shortcuts scoped to key Workbench window: Cmd+1..4 tabs, Cmd+F search */
-    __weak typeof(self) weakSelf = self;
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent * _Nullable(NSEvent *ev) {
         DWDashboardController *s = weakSelf;
         if (!s || !s.window || !s.window.isKeyWindow) return ev;
@@ -980,6 +1124,28 @@ static DWDashboardController *g_dash = nil;
     self.window = w;
 }
 
+- (void)refreshThemeAppearance {
+    if (!self.window) return;
+    self.window.appearance = [NSApp appearance];
+    self.window.backgroundColor = dw_canvas();
+    self.rootView.bgColor = dw_canvas();
+    self.railView.bgColor = dw_surface();
+    self.railHair.bgColor = dw_ink(0.10);
+    self.footHair.bgColor = dw_ink(0.08);
+    self.brandLabel.attributedStringValue = dw_tracked(@"Cadent", dw_display(15.5), dw_ink(0.96), -0.2);
+    self.sideStatusLabel.textColor = dw_ink(0.54);
+    self.sideEngineLabel.textColor = dw_ink(0.44);
+    [self syncSidebarFromState];
+    [self.rootView setNeedsDisplay:YES];
+    [self.railView setNeedsDisplay:YES];
+    [self.railHair setNeedsDisplay:YES];
+    [self.footHair setNeedsDisplay:YES];
+    [self.logoView setNeedsDisplay:YES];
+    [self.themeSeg setNeedsDisplay:YES];
+    for (DWButton *b in self.navButtons) [b setNeedsDisplay:YES];
+    [self rebuildActiveTab];
+}
+
 - (void)syncSidebarFromState {
     if (!self.window || !self.state) return;
     NSString *status = self.state[@"status_text"] ?: @"Ready";
@@ -992,6 +1158,12 @@ static DWDashboardController *g_dash = nil;
     BOOL llmOn = [self.state[@"llm_enabled"] boolValue];
     NSString *llm = llmOn ? dw_short_model(self.state[@"llm_model"]) : @"off";
     self.sideEngineLabel.stringValue = [NSString stringWithFormat:@"ASR  %@\nLLM  %@", asr, llm];
+
+    NSString *theme = self.state[@"theme"] ?: @"system";
+    if (self.themeSeg && ![self.themeSeg.activeTheme isEqualToString:theme]) {
+        self.themeSeg.activeTheme = theme;
+        [self.themeSeg setNeedsDisplay:YES];
+    }
 }
 
 - (void)selectTab:(int32_t)tab {
@@ -2135,5 +2307,11 @@ void ff_dashboard_update_json(const char *state_json) {
         if ([obj isKindOfClass:[NSDictionary class]]) {
             [g_dash applyStateDict:(NSDictionary *)obj];
         }
+    });
+}
+
+void ff_dashboard_theme_changed(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (g_dash) [g_dash refreshThemeAppearance];
     });
 }

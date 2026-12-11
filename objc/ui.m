@@ -13,19 +13,68 @@
 #import "macos_bridge.h"
 
 /* =========================================================================
- * Workbench color tokens (warm dark workstation, zero cool gray)
+ * Workbench color tokens (warm dark & warm paper light per DESIGN.md)
  * ========================================================================= */
+
+static _Atomic int32_t g_theme_mode = 0; /* 0=system, 1=light, 2=dark */
+
+int32_t ff_theme_is_dark(void) {
+    int32_t mode = atomic_load_explicit(&g_theme_mode, memory_order_relaxed);
+    if (mode == 1) return 0;
+    if (mode == 2) return 1;
+    NSAppearance *eff = [NSApp effectiveAppearance];
+    if (!eff) return 1;
+    NSAppearanceName best = [eff bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameDarkAqua,
+        NSAppearanceNameAqua,
+    ]];
+    return [best isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0;
+}
+
+static void ff_overlay_refresh_theme(void);
+
+void ff_theme_set(int32_t theme_code) {
+    if (theme_code < 0 || theme_code > 2) theme_code = 0;
+    atomic_store_explicit(&g_theme_mode, theme_code, memory_order_relaxed);
+    void (^apply)(void) = ^{
+        NSApplication *app = [NSApplication sharedApplication];
+        if (theme_code == 1) {
+            [app setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
+        } else if (theme_code == 2) {
+            [app setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+        } else {
+            [app setAppearance:nil];
+        }
+        ff_overlay_refresh_theme();
+        ff_dashboard_theme_changed();
+    };
+    if ([NSThread isMainThread]) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
+}
 
 static inline NSColor *wb_rgb(int r, int g, int b, CGFloat a) {
     return [NSColor colorWithSRGBRed:(r / 255.0) green:(g / 255.0) blue:(b / 255.0) alpha:a];
 }
 
-static inline NSColor *wb_surface(void)       { return wb_rgb(0x14, 0x12, 0x0B, 0.98); } /* #14120B */
-static inline NSColor *wb_canvas(void)        { return wb_rgb(0x1B, 0x19, 0x13, 1.00); } /* #1B1913 */
-static inline NSColor *wb_track(void)         { return wb_rgb(0x2A, 0x26, 0x1D, 1.00); }
-static inline NSColor *wb_ink(CGFloat a)      { return wb_rgb(0xED, 0xEC, 0xEC, a); }    /* #EDECEC */
-static inline NSColor *wb_accent(CGFloat a)   { return wb_rgb(0xF5, 0x4E, 0x00, a); }    /* #F54E00 */
-static inline NSColor *wb_danger(CGFloat a)   { return wb_rgb(0xC9, 0x4A, 0x38, a); }    /* warm ANSI red */
+static inline NSColor *wb_surface(void) {
+    return ff_theme_is_dark() ? wb_rgb(0x14, 0x12, 0x0B, 0.98) : wb_rgb(0xF7, 0xF7, 0xF4, 0.98);
+}
+static inline NSColor *wb_canvas(void) {
+    return ff_theme_is_dark() ? wb_rgb(0x1B, 0x19, 0x13, 1.00) : wb_rgb(0xE6, 0xE5, 0xE0, 1.00);
+}
+static inline NSColor *wb_track(void) {
+    return ff_theme_is_dark() ? wb_rgb(0x2A, 0x26, 0x1D, 1.00) : wb_rgb(0xDC, 0xD9, 0xD1, 1.00);
+}
+static inline NSColor *wb_ink(CGFloat a) {
+    return ff_theme_is_dark() ? wb_rgb(0xED, 0xEC, 0xEC, a) : wb_rgb(0x26, 0x25, 0x1E, a);
+}
+static inline NSColor *wb_accent(CGFloat a)   { return wb_rgb(0xF5, 0x4E, 0x00, a); }
+static inline NSColor *wb_danger(CGFloat a) {
+    return ff_theme_is_dark() ? wb_rgb(0xC9, 0x4A, 0x38, a) : wb_rgb(0xC0, 0x39, 0x2B, a);
+}
 
 /* =========================================================================
  * App lifecycle + standard Edit/Window shortcuts + Dock reopen -> Dashboard
@@ -85,10 +134,6 @@ void ff_app_init(void) {
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        NSAppearance *dark = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-        if (dark) {
-            [app setAppearance:dark];
-        }
         g_app_delegate = [[FFAppDelegate alloc] init];
         app.delegate = g_app_delegate;
         install_standard_main_menu(app, g_app_delegate);
@@ -593,6 +638,12 @@ static void (*g_on_copy)(const char *) = NULL;
 @end
 
 static FFOverlayController *g_overlay = nil;
+
+static void ff_overlay_refresh_theme(void) {
+    if (!g_overlay || !g_overlay.panel) return;
+    g_overlay.panel.appearance = [NSApp appearance];
+    [g_overlay.view setNeedsDisplay:YES];
+}
 
 @implementation FFOverlayController
 
