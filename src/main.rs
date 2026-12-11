@@ -22,8 +22,12 @@ fn print_usage() {
         "Cadent — Local macOS push-to-talk dictation (Rust + C++/Metal + ObjC)
 
 USAGE:
-  cadent                    Launch the menu bar app + floating pill
-  cadent run                Same as above
+  cadent                    Launch menu bar daemon (opens Workbench window when opened as .app)
+  cadent app                Launch daemon and open the Workbench window immediately
+  cadent run [--window|--background]
+                            Launch daemon with explicit Workbench window behavior
+  cadent stats              Print dictation statistics (WPM, latency p50/p95, streak, top apps)
+  cadent history [query]    List recent dictation history (optional search query)
   cadent doctor             Check permissions, audio devices, ASR & LLM models
   cadent devices            List CoreAudio input devices
   cadent once <file.wav>    Transcribe + clean one WAV file and print timings
@@ -206,12 +210,51 @@ fn main() -> Result<()> {
     let cmd = args.first().map(|s| s.as_str()).unwrap_or("run");
     // When launched via Finder / `open Cadent.app` (not attached to a TTY), write to cadent.log
     let is_tty = unsafe { libc::isatty(libc::STDERR_FILENO) != 0 };
-    init_logging(cmd == "run" && !is_tty);
+    init_logging((cmd == "run" || cmd == "app") && !is_tty);
 
     let (cfg, cfg_path) = Config::load_or_create()?;
 
     match cmd {
-        "run" => engine::run_app(cfg, cfg_path),
+        "app" => engine::run_app(cfg, cfg_path, true),
+        "run" => {
+            let has_window = args.iter().any(|a| a == "--window");
+            let has_bg = args.iter().any(|a| a == "--background");
+            let open_window = has_window || (!is_tty && !has_bg);
+            engine::run_app(cfg, cfg_path, open_window)
+        }
+        "stats" => {
+            let db_path = config::data_dir().join("cadent.db");
+            let h = history::History::open(&db_path)?;
+            let s = h.detailed_stats();
+            println!("Cadent — Statistics ({})\n", db_path.display());
+            println!("  Dictations     : {} ({} transforms, {} day streak)", s.sessions, s.transforms, s.streak_days);
+            println!("  Words          : {} total ({} today, {} last 7d)", s.total_words, s.words_today, s.words_7d);
+            println!("  Speaking speed : {:.0} wpm ({:.1} min saved vs 45 wpm typing)", s.avg_wpm, s.time_saved_min);
+            println!("  Key-up latency : p50 {:.1} ms | p95 {:.1} ms | avg {:.1} ms", s.p50_latency_ms, s.p95_latency_ms, s.avg_latency_ms);
+            println!("  Breakdown      : ASR {:.1} ms | LLM {:.1} ms ({:.0}% used) | Insert {:.1} ms", s.avg_asr_ms, s.avg_llm_ms, s.llm_used_pct, s.avg_inject_ms);
+            if !s.top_apps.is_empty() {
+                println!("\n  Top apps:");
+                for a in &s.top_apps {
+                    println!("    {:<20} {:>6} words  ({:>4} dictations, avg {:.0} ms)", a.app, a.words, a.sessions, a.avg_ms);
+                }
+            }
+            Ok(())
+        }
+        "history" => {
+            let db_path = config::data_dir().join("cadent.db");
+            let h = history::History::open(&db_path)?;
+            let q = args.get(1).map(|s| s.as_str()).unwrap_or("");
+            let rows = h.list_recent(q, "", 25);
+            if rows.is_empty() {
+                println!("No dictation history found.");
+            } else {
+                for r in rows {
+                    let tag = if r.mode == "transform" { " [edit]" } else { "" };
+                    println!("[{}] ({}{}, {}w, {:.0}ms) {}", r.ts, r.app, tag, r.words, r.total_ms, r.final_text);
+                }
+            }
+            Ok(())
+        }
         "doctor" => std::process::exit(doctor(&cfg, &cfg_path)),
         "devices" => {
             println!("CoreAudio input devices:");

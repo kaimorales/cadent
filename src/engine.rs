@@ -7,20 +7,22 @@
 
 use crate::asr::{AsrBackend, build_asr_backend};
 use crate::audio::{AudioCapture, TARGET_SAMPLE_RATE};
-use crate::config::{Config, data_dir, discover_gguf_paths, models_dir};
+use crate::config::{Config, DictEntry, data_dir, discover_gguf_paths, models_dir};
 use crate::context::{self, ScreenContext};
 use crate::ffi::{
-    FFMenuCallbacks, ff_accessibility_trusted, ff_app_stop, ff_dispatch_main, ff_menubar_init,
-    ff_menubar_set_models, ff_menubar_update, ff_open_accessibility_settings, ff_overlay_hide,
-    ff_overlay_init, ff_overlay_set_position, ff_overlay_show_latched, ff_overlay_show_recording,
-    ff_overlay_show_working, show_toast, to_cstring,
+    FFDashboardCallbacks, FFMenuCallbacks, ff_accessibility_trusted, ff_app_stop,
+    ff_dashboard_init, ff_dashboard_show, ff_dashboard_update_json, ff_dispatch_main,
+    ff_menubar_init, ff_menubar_set_models, ff_menubar_update, ff_open_accessibility_settings,
+    ff_overlay_hide, ff_overlay_init, ff_overlay_set_partial, ff_overlay_set_position,
+    ff_overlay_show_latched, ff_overlay_show_recording, ff_overlay_show_working, show_toast,
+    to_cstring,
 };
 use crate::history::History;
 use crate::hotkey::{HotkeyEvent, HotkeyHandle, format_trigger_label};
 use crate::inject::{self, DeliveryMethod};
 use crate::llm::StreamingLlmPipeline;
 use crate::models::{self, DownloadOutcome};
-use crate::pipeline::FastPipeline;
+use crate::pipeline::{AppProfile, FastPipeline, classify_app, is_transform_instruction};
 use crossbeam_channel::{Receiver, Sender, select, tick, unbounded};
 use std::ffi::CStr;
 use std::os::raw::c_char;
@@ -32,6 +34,18 @@ use tracing::{error, info, warn};
 pub enum EngineCmd {
     Hotkey(HotkeyEvent),
     HotkeyReady,
+    OpenDashboard(i32),
+    DashRefresh { query: String, app_filter: String },
+    DashCopyText(String),
+    DashDeleteEntry(i64),
+    DashClearHistory,
+    DashExportHistory,
+    DashAddDict { from: String, to: String },
+    DashRemoveDict(String),
+    DashAddSnippet { trigger: String, expansion: String },
+    DashRemoveSnippet(String),
+    DashSetBool { key: String, value: bool },
+    DashSetString { key: String, value: String },
     ToggleListening,
     ToggleLlm,
     OpenAccessibility,
@@ -60,6 +74,46 @@ fn send_cmd(cmd: EngineCmd) {
     if let Some(tx) = CMD_TX.get() {
         let _ = tx.try_send(cmd);
     }
+}
+
+fn cstr_to_string(ptr: *const c_char) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+}
+
+extern "C" fn cb_open_dashboard(tab: i32) { send_cmd(EngineCmd::OpenDashboard(tab)); }
+extern "C" fn cb_dash_refresh(q: *const c_char, app: *const c_char) {
+    send_cmd(EngineCmd::DashRefresh {
+        query: cstr_to_string(q),
+        app_filter: cstr_to_string(app),
+    });
+}
+extern "C" fn cb_dash_copy(text: *const c_char) { send_cmd(EngineCmd::DashCopyText(cstr_to_string(text))); }
+extern "C" fn cb_dash_delete(id: i64) { send_cmd(EngineCmd::DashDeleteEntry(id)); }
+extern "C" fn cb_dash_clear() { send_cmd(EngineCmd::DashClearHistory); }
+extern "C" fn cb_dash_export() { send_cmd(EngineCmd::DashExportHistory); }
+extern "C" fn cb_dash_add_dict(from: *const c_char, to: *const c_char) {
+    send_cmd(EngineCmd::DashAddDict { from: cstr_to_string(from), to: cstr_to_string(to) });
+}
+extern "C" fn cb_dash_remove_dict(from: *const c_char) {
+    send_cmd(EngineCmd::DashRemoveDict(cstr_to_string(from)));
+}
+extern "C" fn cb_dash_add_snippet(trigger: *const c_char, expansion: *const c_char) {
+    send_cmd(EngineCmd::DashAddSnippet {
+        trigger: cstr_to_string(trigger),
+        expansion: cstr_to_string(expansion),
+    });
+}
+extern "C" fn cb_dash_remove_snippet(trigger: *const c_char) {
+    send_cmd(EngineCmd::DashRemoveSnippet(cstr_to_string(trigger)));
+}
+extern "C" fn cb_dash_set_bool(key: *const c_char, value: i32) {
+    send_cmd(EngineCmd::DashSetBool { key: cstr_to_string(key), value: value != 0 });
+}
+extern "C" fn cb_dash_set_string(key: *const c_char, value: *const c_char) {
+    send_cmd(EngineCmd::DashSetString { key: cstr_to_string(key), value: cstr_to_string(value) });
 }
 
 extern "C" fn cb_toggle_listening() { send_cmd(EngineCmd::ToggleListening); }
@@ -114,14 +168,15 @@ enum RunState {
     Working,
 }
 
-pub fn run_app(cfg: Config, cfg_path: PathBuf) -> anyhow::Result<()> {
+pub fn run_app(cfg: Config, cfg_path: PathBuf, open_window: bool) -> anyhow::Result<()> {
     unsafe { crate::ffi::ff_app_init() };
 
     let (cmd_tx, cmd_rx) = unbounded::<EngineCmd>();
     let _ = CMD_TX.set(cmd_tx.clone());
 
-    // Install menu bar and floating pill on main thread
+    // Install menu bar, Workbench dashboard window, and floating pill on main thread
     let cbs = FFMenuCallbacks {
+        on_open_dashboard: Some(cb_open_dashboard),
         on_toggle_listening: Some(cb_toggle_listening),
         on_toggle_llm: Some(cb_toggle_llm),
         on_open_accessibility: Some(cb_open_accessibility),
@@ -138,10 +193,31 @@ pub fn run_app(cfg: Config, cfg_path: PathBuf) -> anyhow::Result<()> {
         on_reload_config: Some(cb_reload_config),
         on_quit: Some(cb_quit),
     };
+    let dash_cbs = FFDashboardCallbacks {
+        on_refresh: Some(cb_dash_refresh),
+        on_copy_text: Some(cb_dash_copy),
+        on_delete_entry: Some(cb_dash_delete),
+        on_clear_history: Some(cb_dash_clear),
+        on_export_history: Some(cb_dash_export),
+        on_add_dict: Some(cb_dash_add_dict),
+        on_remove_dict: Some(cb_dash_remove_dict),
+        on_add_snippet: Some(cb_dash_add_snippet),
+        on_remove_snippet: Some(cb_dash_remove_snippet),
+        on_set_bool: Some(cb_dash_set_bool),
+        on_set_string: Some(cb_dash_set_string),
+        on_record_trigger: Some(cb_record_trigger),
+        on_download_preset: Some(cb_download_preset),
+        on_open_models_dir: Some(cb_open_models_dir),
+        on_open_accessibility: Some(cb_open_accessibility),
+    };
     unsafe {
         ff_menubar_init(&cbs);
+        ff_dashboard_init(&dash_cbs);
         ff_overlay_init(Some(cb_overlay_stop), Some(cb_overlay_cancel), Some(cb_overlay_copy));
         ff_overlay_set_position(cfg.overlay.position_code());
+        if open_window {
+            ff_dashboard_show(0);
+        }
     }
 
     // Install zero-permission Carbon + NSEvent hotkeys (plus CGEventTap if Accessibility is granted)
@@ -224,6 +300,9 @@ struct EngineActor {
     pending_clip_rx: Option<crossbeam_channel::Receiver<inject::PreSnapshot>>,
     pre_snap: Option<inject::PreSnapshot>,
     audio_poll_buf: Vec<f32>,
+    dash_query: String,
+    dash_app_filter: String,
+    last_overlay_partial: String,
 }
 
 impl EngineActor {
@@ -260,6 +339,9 @@ impl EngineActor {
             pending_clip_rx: None,
             pre_snap: None,
             audio_poll_buf: Vec::with_capacity(4096),
+            dash_query: String::new(),
+            dash_app_filter: String::new(),
+            last_overlay_partial: String::new(),
         };
         inject::warmup_event_source();
         actor.load_asr();
@@ -277,7 +359,70 @@ impl EngineActor {
         }
         actor.sync_menu();
         actor.sync_models_menu();
+        actor.push_dashboard_state();
         actor
+    }
+
+    fn push_dashboard_state(&self) {
+        let ax_ok = HotkeyHandle::check_accessibility();
+        let has_tap = self.hotkey.lock().map(|hk| hk.has_cg_tap()).unwrap_or(false);
+        let needs_ax = !ax_ok || !has_tap;
+        let status_text = if let Some(dl) = &self.downloading {
+            dl.clone()
+        } else if !self.enabled {
+            "Paused".into()
+        } else {
+            match self.state {
+                RunState::Idle => "Ready".into(),
+                RunState::Recording | RunState::Latched => "Recording".into(),
+                RunState::Working => "Transcribing".into(),
+            }
+        };
+        let stats = self
+            .history
+            .as_ref()
+            .map(|h| h.detailed_stats())
+            .unwrap_or_default();
+        let history_rows = self
+            .history
+            .as_ref()
+            .map(|h| h.list_recent(&self.dash_query, &self.dash_app_filter, 200))
+            .unwrap_or_default();
+        let gguf_models: Vec<String> = discover_gguf_paths()
+            .into_iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        let mut snippets_vec: Vec<serde_json::Value> = self
+            .cfg
+            .snippets
+            .iter()
+            .map(|(k, v)| serde_json::json!({ "trigger": k, "expansion": v }))
+            .collect();
+        snippets_vec.sort_by(|a, b| a["trigger"].as_str().cmp(&b["trigger"].as_str()));
+
+        let payload = serde_json::json!({
+            "status_text": status_text,
+            "trigger_label": format_trigger_label(&self.cfg.hotkey.primary_trigger()),
+            "hotkey_mode": self.cfg.hotkey.mode_code(),
+            "asr_engine": self.asr.as_ref().map(|a| a.name()).unwrap_or(self.cfg.asr.engine.as_str()),
+            "llm_enabled": self.cfg.llm.enabled,
+            "llm_model": self.cfg.llm.model_path,
+            "llm_mode": self.cfg.llm.mode,
+            "auto_app_profiles": self.cfg.style.auto_app_profiles,
+            "voice_transform": self.cfg.output.voice_transform,
+            "live_preview": self.cfg.overlay.live_preview,
+            "style_preset": self.cfg.style.preset,
+            "needs_accessibility": needs_ax,
+            "gguf_models": gguf_models,
+            "dictionary": self.cfg.dictionary,
+            "snippets": snippets_vec,
+            "stats": stats,
+            "history": history_rows,
+        });
+        if let Ok(json_str) = serde_json::to_string(&payload) {
+            let c = to_cstring(&json_str);
+            unsafe { ff_dashboard_update_json(c.as_ptr()) };
+        }
     }
 
     fn sync_models_menu(&self) {
@@ -431,6 +576,146 @@ impl EngineActor {
     fn handle_cmd(&mut self, cmd: EngineCmd) -> bool {
         match cmd {
             EngineCmd::Hotkey(ev) => self.handle_hotkey(ev),
+            EngineCmd::OpenDashboard(tab) => {
+                self.push_dashboard_state();
+                unsafe { ff_dashboard_show(tab) };
+            }
+            EngineCmd::DashRefresh { query, app_filter } => {
+                self.dash_query = query;
+                self.dash_app_filter = app_filter;
+                self.push_dashboard_state();
+            }
+            EngineCmd::DashCopyText(text) => {
+                if !text.is_empty() {
+                    inject::copy_to_clipboard(&text);
+                    show_toast("Copied to clipboard", "", 1.2);
+                }
+            }
+            EngineCmd::DashDeleteEntry(id) => {
+                if let Some(h) = &self.history {
+                    let _ = h.delete_entry(id);
+                }
+                self.sync_menu();
+                self.push_dashboard_state();
+            }
+            EngineCmd::DashClearHistory => {
+                if let Some(h) = &self.history {
+                    let _ = h.clear_all();
+                }
+                self.sync_menu();
+                self.push_dashboard_state();
+                show_toast("History cleared", "", 1.4);
+            }
+            EngineCmd::DashExportHistory => {
+                if let Some(h) = &self.history {
+                    let out_path = dirs::desktop_dir()
+                        .unwrap_or_else(data_dir)
+                        .join("cadent-history.json");
+                    match h.export_json(&out_path) {
+                        Ok(n) => {
+                            show_toast(
+                                "Exported history",
+                                &format!("{n} entries -> {}", out_path.file_name().unwrap_or_default().to_string_lossy()),
+                                2.4,
+                            );
+                            let _ = std::process::Command::new("open").arg("-R").arg(&out_path).spawn();
+                        }
+                        Err(e) => show_toast("Export failed", &e.to_string(), 2.5),
+                    }
+                }
+            }
+            EngineCmd::DashAddDict { from, to } => {
+                let f = from.trim().to_string();
+                let t = to.trim().to_string();
+                if !f.is_empty() && !t.is_empty() {
+                    self.cfg.dictionary.retain(|d| !d.from.eq_ignore_ascii_case(&f));
+                    self.cfg.dictionary.push(DictEntry { from: f, to: t });
+                    let _ = self.cfg.save_to(&self.cfg_path);
+                    self.pipeline = FastPipeline::from_config(&self.cfg);
+                    self.llm.update_config(&self.cfg);
+                    self.push_dashboard_state();
+                }
+            }
+            EngineCmd::DashRemoveDict(from) => {
+                self.cfg.dictionary.retain(|d| !d.from.eq_ignore_ascii_case(from.trim()));
+                let _ = self.cfg.save_to(&self.cfg_path);
+                self.pipeline = FastPipeline::from_config(&self.cfg);
+                self.llm.update_config(&self.cfg);
+                self.push_dashboard_state();
+            }
+            EngineCmd::DashAddSnippet { trigger, expansion } => {
+                let k = trigger.trim().to_string();
+                let v = expansion.trim().to_string();
+                if !k.is_empty() && !v.is_empty() {
+                    self.cfg.snippets.insert(k, v);
+                    let _ = self.cfg.save_to(&self.cfg_path);
+                    self.pipeline = FastPipeline::from_config(&self.cfg);
+                    self.push_dashboard_state();
+                }
+            }
+            EngineCmd::DashRemoveSnippet(trigger) => {
+                self.cfg.snippets.remove(trigger.trim());
+                let _ = self.cfg.save_to(&self.cfg_path);
+                self.pipeline = FastPipeline::from_config(&self.cfg);
+                self.push_dashboard_state();
+            }
+            EngineCmd::DashSetBool { key, value } => {
+                match key.as_str() {
+                    "llm_enabled" => {
+                        self.cfg.llm.enabled = value;
+                        self.llm.update_config(&self.cfg);
+                        if value && self.llm.is_model_available() {
+                            let _ = self.llm.ensure_loaded();
+                        }
+                    }
+                    "auto_app_profiles" => self.cfg.style.auto_app_profiles = value,
+                    "voice_transform" => self.cfg.output.voice_transform = value,
+                    "live_preview" => self.cfg.overlay.live_preview = value,
+                    _ => {}
+                }
+                let _ = self.cfg.save_to(&self.cfg_path);
+                self.sync_menu();
+                self.push_dashboard_state();
+            }
+            EngineCmd::DashSetString { key, value } => {
+                match key.as_str() {
+                    "asr_engine" => {
+                        if self.state == RunState::Idle {
+                            self.cfg.asr.engine = value;
+                            self.load_asr();
+                        }
+                    }
+                    "llm_model" => {
+                        if self.state == RunState::Idle {
+                            self.cfg.llm.model_path = value;
+                            self.cfg.llm.enabled = true;
+                            self.llm.update_config(&self.cfg);
+                            if self.llm.is_model_available() {
+                                let _ = self.llm.ensure_loaded();
+                            }
+                        }
+                    }
+                    "llm_mode" => {
+                        self.cfg.llm.mode = value;
+                        self.llm.update_config(&self.cfg);
+                    }
+                    "style_preset" => {
+                        self.cfg.style.preset = value;
+                        self.pipeline = FastPipeline::from_config(&self.cfg);
+                    }
+                    "hotkey_mode" => {
+                        self.cfg.hotkey.mode = value;
+                        if let Ok(hk) = self.hotkey.lock() {
+                            hk.update_config(&self.cfg.hotkey);
+                        }
+                    }
+                    _ => {}
+                }
+                let _ = self.cfg.save_to(&self.cfg_path);
+                self.sync_menu();
+                self.sync_models_menu();
+                self.push_dashboard_state();
+            }
             EngineCmd::HotkeyReady => {
                 let trig = format_trigger_label(&self.cfg.hotkey.primary_trigger());
                 let mode_str = if self.cfg.hotkey.is_toggle_mode() {
@@ -440,6 +725,7 @@ impl EngineActor {
                 };
                 show_toast("Cadent ready", &format!("{trig} · {mode_str}"), 2.2);
                 self.sync_menu();
+                self.push_dashboard_state();
             }
             EngineCmd::OpenAccessibility => {
                 unsafe {
@@ -609,6 +895,7 @@ impl EngineActor {
                 }
                 self.sync_menu();
                 self.sync_models_menu();
+                self.push_dashboard_state();
             }
             EngineCmd::OpenModelsDir => {
                 let dir = models_dir();
@@ -660,6 +947,7 @@ impl EngineActor {
                         show_toast("Config reloaded", "", 1.4);
                         self.sync_menu();
                         self.sync_models_menu();
+                        self.push_dashboard_state();
                     }
                     Err(e) => {
                         warn!("config reload failed: {e}");
@@ -765,6 +1053,7 @@ impl EngineActor {
         self.started_at = Some(Instant::now());
         self.audio_samples_this_press = 0;
         self.latest_ctx = ScreenContext::default();
+        self.last_overlay_partial.clear();
         unsafe { ff_overlay_show_recording() };
 
         // Start screen context read in parallel (time-boxed to <= 40ms)
@@ -833,6 +1122,35 @@ impl EngineActor {
                 if let Some(asr) = self.asr.as_mut() {
                     asr.apply_context(&ctx.hints);
                 }
+                // Feed compact app + screen identifier context after pinned KV prefix (0ms re-prefill via LCP!)
+                let mut ctx_parts: Vec<String> = Vec::new();
+                if !ctx.app.is_empty() {
+                    let profile = classify_app(&ctx.app);
+                    let mode_tag = match profile {
+                        AppProfile::Code => "code",
+                        AppProfile::Chat => "chat",
+                        AppProfile::Prose => "prose",
+                    };
+                    ctx_parts.push(format!("App: {} ({mode_tag})", ctx.app));
+                }
+                let screen_terms: Vec<&str> = ctx
+                    .hints
+                    .iter()
+                    .filter(|h| {
+                        h.contains('_')
+                            || h.chars().skip(1).any(|c| c.is_uppercase())
+                            || h.contains(' ')
+                    })
+                    .take(12)
+                    .map(|s| s.as_str())
+                    .collect();
+                if !screen_terms.is_empty() {
+                    ctx_parts.push(format!("Screen terms: {}", screen_terms.join(", ")));
+                }
+                if !ctx_parts.is_empty() {
+                    self.llm
+                        .set_session_context(format!("[{}]\n", ctx_parts.join(" | ")));
+                }
                 self.latest_ctx = ctx;
                 self.pending_ctx_rx = None;
             }
@@ -852,8 +1170,18 @@ impl EngineActor {
             if let Some(asr) = self.asr.as_mut() {
                 asr.push_audio(&self.audio_poll_buf);
                 if let Some(partial) = asr.current_partial() {
-                    let known = self.cfg.known_terms();
-                    self.llm.poll_partial(&partial, &self.pipeline, &known);
+                    if self.cfg.overlay.live_preview && partial != self.last_overlay_partial {
+                        self.last_overlay_partial = partial.clone();
+                        let cp = to_cstring(&partial);
+                        unsafe { ff_overlay_set_partial(cp.as_ptr()) };
+                    }
+                    let mut all_terms = self.cfg.known_terms();
+                    for h in &self.latest_ctx.hints {
+                        if !all_terms.iter().any(|k| k.eq_ignore_ascii_case(h)) {
+                            all_terms.push(h.clone());
+                        }
+                    }
+                    self.llm.poll_partial(&partial, &self.pipeline, &all_terms);
                 }
             }
         }
@@ -955,31 +1283,6 @@ impl EngineActor {
             return;
         }
 
-        let known = self.cfg.known_terms();
-        // Streaming sentence-pipelined + KV-pinned speculative Metal LLM cleanup
-        let (after_llm, llm_ms, llm_used, piped_sents) =
-            match self.llm.finish_clean(&asr_out.text, &self.pipeline, &known) {
-                Ok(v) => v,
-                Err(e) => {
-                    warn!("LLM pipeline error: {e}");
-                    (self.pipeline.prepare(&asr_out.text, &known), 0.0, false, 0)
-                }
-            };
-        if after_llm.is_empty() {
-            self.state = RunState::Idle;
-            unsafe { ff_overlay_hide() };
-            self.sync_menu();
-            return;
-        }
-
-        let final_text = self.pipeline.finish(&after_llm);
-        if final_text.is_empty() {
-            self.state = RunState::Idle;
-            unsafe { ff_overlay_hide() };
-            self.sync_menu();
-            return;
-        }
-
         // Harvest pre-captured clipboard snapshot if it finished during speech
         if let Some(rx) = self.pending_clip_rx.take() {
             if let Ok(snap) = rx.try_recv() {
@@ -988,14 +1291,95 @@ impl EngineActor {
         }
         let pre_snap = self.pre_snap.take();
 
-        // Single-IPC probe of focused element: decides instant auto-paste/replace vs. auto-clipboard
+        // Single-IPC probe of focused element (gives us target, caret context, AND selected text for Edit-by-Voice!)
         let ax_trusted = HotkeyHandle::check_accessibility();
         let target = context::probe_focused_target(&app_name, self.cfg.output.prefer_ax_insert, 64);
+
+        let mut all_terms = self.cfg.known_terms();
+        for h in &self.latest_ctx.hints {
+            if !all_terms.iter().any(|k| k.eq_ignore_ascii_case(h)) {
+                all_terms.push(h.clone());
+            }
+        }
+
+        // Per-app adaptive profile (Code / Chat / Prose)
+        let app_profile = classify_app(&app_name);
+        let (effective_preset, code_mode) = if self.cfg.style.auto_app_profiles {
+            match app_profile {
+                AppProfile::Code => ("formal", true),
+                AppProfile::Chat => ("casual", false),
+                AppProfile::Prose => (self.cfg.style.preset.as_str(), false),
+            }
+        } else {
+            (self.cfg.style.preset.as_str(), false)
+        };
+
+        // Check Edit-by-Voice ("Voice Transform"): user highlighted text >= 3 words and spoke an edit command
+        let mut mode_tag = "dictation";
+        let (after_llm, llm_ms, llm_used, piped_sents) = if self.cfg.output.voice_transform
+            && self.cfg.llm.enabled
+            && self.llm.is_model_available()
+            && target
+                .selected_text
+                .as_deref()
+                .is_some_and(|sel| is_transform_instruction(&asr_out.text, sel))
+        {
+            let sel = target.selected_text.as_deref().unwrap_or("");
+            let inst = self.pipeline.prepare(&asr_out.text, &all_terms);
+            match self.llm.transform_selection(sel, &inst) {
+                Ok(m) if !m.text.trim().is_empty() => {
+                    mode_tag = "transform";
+                    (m.text, m.total_ms, true, 0)
+                }
+                Ok(_) => (self.pipeline.prepare(&asr_out.text, &all_terms), 0.0, false, 0),
+                Err(e) => {
+                    warn!("voice transform error: {e}");
+                    (self.pipeline.prepare(&asr_out.text, &all_terms), 0.0, false, 0)
+                }
+            }
+        } else {
+            // Streaming sentence-pipelined + KV-pinned speculative Metal LLM cleanup
+            match self.llm.finish_clean(&asr_out.text, &self.pipeline, &all_terms) {
+                Ok((txt, ms, used, piped)) => {
+                    let cleaned = if !used {
+                        self.pipeline.clean_short_fast(&txt)
+                    } else {
+                        txt
+                    };
+                    (cleaned, ms, used, piped)
+                }
+                Err(e) => {
+                    warn!("LLM pipeline error: {e}");
+                    let prep = self.pipeline.prepare(&asr_out.text, &all_terms);
+                    (self.pipeline.clean_short_fast(&prep), 0.0, false, 0)
+                }
+            }
+        };
+
+        if after_llm.is_empty() {
+            self.state = RunState::Idle;
+            unsafe { ff_overlay_hide() };
+            self.sync_menu();
+            return;
+        }
+
+        let final_text = if mode_tag == "transform" {
+            self.pipeline.finish_with_style(&after_llm, "formal", &all_terms, false)
+        } else {
+            self.pipeline
+                .finish_with_style(&after_llm, effective_preset, &all_terms, code_mode)
+        };
+        if final_text.is_empty() {
+            self.state = RunState::Idle;
+            unsafe { ff_overlay_hide() };
+            self.sync_menu();
+            return;
+        }
 
         if target.no_text_target || !ax_trusted {
             // No text box focused (or Accessibility not enabled): copy automatically to clipboard (~0.11ms)
             let delivery = if target.no_text_target {
-                inject::deliver_fast(&target, &final_text, &self.cfg.output, &known, None)
+                inject::deliver_fast(&target, &final_text, &self.cfg.output, &all_terms, None)
             } else {
                 let t0 = Instant::now();
                 inject::copy_to_clipboard(&final_text);
@@ -1018,6 +1402,9 @@ impl EngineActor {
                     total_ms,
                     &asr_out.engine,
                     &app_name,
+                    llm_used,
+                    mode_tag,
+                    effective_preset,
                 );
             }
             let preview: String = if !ax_trusted {
@@ -1029,7 +1416,7 @@ impl EngineActor {
             };
             show_toast("Copied to clipboard", &preview, 2.4);
             info!(
-                "CADENT {} words ({} chars) | total {:.1}ms (asr {:.1}ms, llm {:.1}ms{}{}, inject {:.1}ms [Clip], ctx {:.1}ms) | audio {:.1}s | app={}",
+                "CADENT {} words ({} chars) | total {:.1}ms (asr {:.1}ms, llm {:.1}ms{}{}, inject {:.1}ms [Clip], ctx {:.1}ms) | audio {:.1}s | app={} mode={}",
                 final_text.split_whitespace().count(),
                 delivery.inserted.len(),
                 total_ms,
@@ -1040,16 +1427,18 @@ impl EngineActor {
                 delivery.elapsed_ms,
                 self.latest_ctx.elapsed_ms,
                 audio_ms / 1000.0,
-                app_name
+                app_name,
+                mode_tag
             );
             self.state = RunState::Idle;
             self.sync_menu();
+            self.push_dashboard_state();
             return;
         }
 
         // Instant auto-paste / selection replacement (direct AXSelectedText or zero-sleep Cmd+V)
         unsafe { ff_overlay_hide() };
-        let delivery = inject::deliver_fast(&target, &final_text, &self.cfg.output, &known, pre_snap);
+        let delivery = inject::deliver_fast(&target, &final_text, &self.cfg.output, &all_terms, pre_snap);
         let total_ms = t_release.elapsed().as_secs_f64() * 1000.0;
 
         self.last_text = final_text.clone();
@@ -1064,6 +1453,9 @@ impl EngineActor {
                 total_ms,
                 &asr_out.engine,
                 &app_name,
+                llm_used,
+                mode_tag,
+                effective_preset,
             );
         }
 
@@ -1073,7 +1465,7 @@ impl EngineActor {
             DeliveryMethod::AutoClipboard => "Clip",
         };
         info!(
-            "CADENT {} words ({} chars) | total {:.1}ms (asr {:.1}ms, llm {:.1}ms{}{}, inject {:.1}ms [{}], ctx {:.1}ms) | audio {:.1}s | app={}",
+            "CADENT {} words ({} chars) | total {:.1}ms (asr {:.1}ms, llm {:.1}ms{}{}, inject {:.1}ms [{}], ctx {:.1}ms) | audio {:.1}s | app={} mode={}",
             final_text.split_whitespace().count(),
             delivery.inserted.len(),
             total_ms,
@@ -1085,10 +1477,12 @@ impl EngineActor {
             method_tag,
             self.latest_ctx.elapsed_ms,
             audio_ms / 1000.0,
-            app_name
+            app_name,
+            mode_tag
         );
 
         self.state = RunState::Idle;
         self.sync_menu();
+        self.push_dashboard_state();
     }
 }

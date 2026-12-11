@@ -61,14 +61,31 @@ FFLlmResult ff_llm_rewrite(FFLlmEngine *eng,
 /* Cross-modal co-execution rewrite:
  * - Reuses longest-common-prefix (LCP) KV cache across growing streaming ASR partials
  * - Returns in ~0.01ms (0 forward passes) on exact anticipatory cache hit
- * - Uses Dual-Regime Output-Space Speculative Verification (B=16 over prior cleaned draft,
- *   B=8 over raw tail) with 100% exact greedy verification. */
+ * - Uses Dual-Regime Output-Space Speculative Verification with 100% exact greedy verification.
+ * - Optional `abort_flag`: if non-null and *abort_flag != 0 between passes (pregen preemption),
+ *   exits immediately while saving partial LCP KV & generated prefix for the incoming key-up pass! */
 FFLlmResult ff_llm_rewrite_coexec(FFLlmEngine *eng,
                                   const char *raw_text,
                                   int32_t max_tokens,
                                   int32_t use_kv_cache,
                                   int32_t spec_draft_max,
                                   int32_t use_prior_coexec);
+
+FFLlmResult ff_llm_rewrite_coexec_ex(FFLlmEngine *eng,
+                                     const char *raw_text,
+                                     const char *context_prefix,
+                                     int32_t max_tokens,
+                                     int32_t use_kv_cache,
+                                     int32_t spec_draft_max,
+                                     int32_t use_prior_coexec,
+                                     const volatile int32_t *abort_flag);
+
+/* Voice Transform ("Edit by Voice"): transform `selected_text` according to `instruction`
+ * using the already-loaded Metal LLM (zero extra model RAM). */
+FFLlmResult ff_llm_transform_selection(FFLlmEngine *eng,
+                                       const char *selected_text,
+                                       const char *instruction,
+                                       int32_t max_tokens);
 
 /* Controlled 3x2 factorial ablation rewrite holding prompt, LCP KV cache, model,
  * and verification scheduler fixed:

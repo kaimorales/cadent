@@ -9,6 +9,7 @@
 #import <math.h>
 #import <stdatomic.h>
 #import <string.h>
+#import <unistd.h>
 #import "macos_bridge.h"
 
 /* =========================================================================
@@ -27,8 +28,58 @@ static inline NSColor *wb_accent(CGFloat a)   { return wb_rgb(0xF5, 0x4E, 0x00, 
 static inline NSColor *wb_danger(CGFloat a)   { return wb_rgb(0xC9, 0x4A, 0x38, a); }    /* warm ANSI red */
 
 /* =========================================================================
- * App lifecycle
+ * App lifecycle + standard Edit/Window shortcuts + Dock reopen -> Dashboard
  * ========================================================================= */
+
+@interface FFAppDelegate : NSObject <NSApplicationDelegate>
+@end
+
+@implementation FFAppDelegate
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+    (void)sender;
+    (void)flag;
+    ff_dashboard_show(0);
+    return YES;
+}
+- (void)ffQuitCleanly:(id)sender {
+    (void)sender;
+    _exit(0);
+}
+@end
+
+static FFAppDelegate *g_app_delegate = nil;
+
+static void install_standard_main_menu(NSApplication *app, id delegate) {
+    NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@""];
+
+    NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"Cadent" action:nil keyEquivalent:@""];
+    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Cadent"];
+    NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit Cadent" action:@selector(ffQuitCleanly:) keyEquivalent:@"q"];
+    quitItem.target = delegate;
+    [appMenu addItem:quitItem];
+    appItem.submenu = appMenu;
+    [mainMenu addItem:appItem];
+
+    NSMenuItem *editItem = [[NSMenuItem alloc] initWithTitle:@"Edit" action:nil keyEquivalent:@""];
+    NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [editMenu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [editMenu addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    [editMenu addItem:[NSMenuItem separatorItem]];
+    [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    editItem.submenu = editMenu;
+    [mainMenu addItem:editItem];
+
+    NSMenuItem *winItem = [[NSMenuItem alloc] initWithTitle:@"Window" action:nil keyEquivalent:@""];
+    NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"Window"];
+    [winMenu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+    winItem.submenu = winMenu;
+    [mainMenu addItem:winItem];
+
+    app.mainMenu = mainMenu;
+}
 
 void ff_app_init(void) {
     @autoreleasepool {
@@ -38,6 +89,9 @@ void ff_app_init(void) {
         if (dark) {
             [app setAppearance:dark];
         }
+        g_app_delegate = [[FFAppDelegate alloc] init];
+        app.delegate = g_app_delegate;
+        install_standard_main_menu(app, g_app_delegate);
     }
 }
 
@@ -105,8 +159,9 @@ typedef enum {
     FFModeCard = 5,
 } FFPillMode;
 
-static const CGFloat WORK_RADIUS = 4.0;
+static const CGFloat WORK_RADIUS = 12.0;
 static const CGFloat COMPACT_W = 148.0, COMPACT_H = 28.0;
+static const CGFloat PREVIEW_W = 360.0, PREVIEW_EXTRA_H = 26.0;
 static const CGFloat LATCHED_W = 186.0, LATCHED_H = 28.0;
 static const CGFloat WORKING_W = 148.0, WORKING_H = 28.0;
 static const CGFloat LATCHED_BTN = 20.0;
@@ -127,6 +182,7 @@ static void (*g_on_copy)(const char *) = NULL;
 @property (nonatomic, copy) NSString *toastTitle;
 @property (nonatomic, copy) NSString *toastSub;
 @property (nonatomic, copy) NSString *cardText;
+@property (nonatomic, copy) NSString *partialText;
 @property (nonatomic, assign) NSRect cancelRect;
 @property (nonatomic, assign) NSRect stopRect;
 @property (nonatomic, assign) NSRect copyRect;
@@ -256,19 +312,19 @@ static void (*g_on_copy)(const char *) = NULL;
     if (isConfirm) {
         CGFloat a = pressed ? 0.78 : (hot ? 1.00 : 0.92);
         [wb_ink(a) set];
-        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:3.0 yRadius:3.0] fill];
+        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:6.0 yRadius:6.0] fill];
     } else {
         if (pressed) {
             [wb_danger(0.24) set];
-            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:3.0 yRadius:3.0] fill];
+            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:6.0 yRadius:6.0] fill];
         } else if (hot) {
             [wb_danger(0.16) set];
-            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:3.0 yRadius:3.0] fill];
+            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:6.0 yRadius:6.0] fill];
         } else {
             [wb_canvas() set];
-            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:3.0 yRadius:3.0] fill];
+            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:6.0 yRadius:6.0] fill];
         }
-        NSBezierPath *bdr = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 0.5, 0.5) xRadius:2.5 yRadius:2.5];
+        NSBezierPath *bdr = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 0.5, 0.5) xRadius:5.5 yRadius:5.5];
         bdr.lineWidth = 1.0;
         [(hot ? wb_danger(0.55) : wb_ink(0.14)) set];
         [bdr stroke];
@@ -304,13 +360,35 @@ static void (*g_on_copy)(const char *) = NULL;
 }
 
 - (void)drawBodyInRect:(NSRect)b {
-    NSFont *monoSmall = [NSFont monospacedSystemFontOfSize:11.0 weight:NSFontWeightRegular];
+    NSFont *monoSmall = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightRegular];
     NSFont *uiRegular = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
 
     if (self.mode == FFModeRecording) {
+        BOOL hasPreview = (!self.vertical && self.partialText.length > 0 && b.size.height > COMPACT_H + 8.0);
+        NSRect bar = hasPreview ? NSMakeRect(0, 0, b.size.width, COMPACT_H) : b;
+        if (hasPreview) {
+            /* Quiet 1-line live partial transcript above the waveform bar (left-truncated so newest words stay visible) */
+            NSFont *pFont = [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular];
+            NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+            ps.lineBreakMode = NSLineBreakByTruncatingHead;
+            NSDictionary *pAttrs = @{
+                NSFontAttributeName: pFont,
+                NSForegroundColorAttributeName: wb_ink(0.86),
+                NSParagraphStyleAttributeName: ps,
+            };
+            CGFloat lineH = ceil(pFont.ascender - pFont.descender);
+            CGFloat py = COMPACT_H + floor((PREVIEW_EXTRA_H - lineH) * 0.5);
+            NSRect topRect = NSMakeRect(10.0, py, b.size.width - 20.0, lineH);
+            [self.partialText drawWithRect:topRect
+                                   options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine
+                                attributes:pAttrs];
+            [wb_ink(0.08) set];
+            [[NSBezierPath bezierPathWithRect:NSMakeRect(1.0, COMPACT_H, b.size.width - 2.0, 1.0)] fill];
+        }
+
         /* Rare Workbench orange punctuation dot on the left */
         CGFloat dotD = 5.0;
-        CGFloat dotY = (b.size.height - dotD) * 0.5;
+        CGFloat dotY = bar.origin.y + (bar.size.height - dotD) * 0.5;
         [wb_accent(1.0) set];
         [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(10.0, dotY, dotD, dotD)] fill];
 
@@ -321,19 +399,40 @@ static void (*g_on_copy)(const char *) = NULL;
             NSForegroundColorAttributeName: wb_ink(0.60),
         };
         NSSize esz = [elapsed sizeWithAttributes:mAttrs];
-        CGFloat timeX = b.size.width - esz.width - 10.0;
+        CGFloat timeX = bar.size.width - esz.width - 10.0;
         if (!self.vertical) {
-            [elapsed drawAtPoint:NSMakePoint(timeX, (b.size.height - esz.height) * 0.5) withAttributes:mAttrs];
+            [elapsed drawAtPoint:NSMakePoint(timeX, bar.origin.y + (bar.size.height - esz.height) * 0.5) withAttributes:mAttrs];
             CGFloat waveX = 21.0;
             CGFloat waveW = fmax(24.0, timeX - waveX - 8.0);
-            [self drawWaveformInRect:NSMakeRect(waveX, 0, waveW, b.size.height) maxH:b.size.height * 0.34];
+            [self drawWaveformInRect:NSMakeRect(waveX, bar.origin.y, waveW, bar.size.height) maxH:bar.size.height * 0.34];
         } else {
-            [self drawWaveformInRect:NSMakeRect(20.0, 0, b.size.width - 28.0, b.size.height) maxH:b.size.height * 0.34];
+            [self drawWaveformInRect:NSMakeRect(20.0, 0, bar.size.width - 28.0, bar.size.height) maxH:bar.size.height * 0.34];
         }
     } else if (self.mode == FFModeLatched) {
-        CGFloat inset = (b.size.height - LATCHED_BTN) * 0.5;
-        self.cancelRect = NSMakeRect(inset + 2.0, inset, LATCHED_BTN, LATCHED_BTN);
-        self.stopRect = NSMakeRect(b.size.width - inset - LATCHED_BTN - 2.0, inset, LATCHED_BTN, LATCHED_BTN);
+        BOOL hasPreview = (!self.vertical && self.partialText.length > 0 && b.size.height > LATCHED_H + 8.0);
+        NSRect bar = hasPreview ? NSMakeRect(0, 0, b.size.width, LATCHED_H) : b;
+        if (hasPreview) {
+            NSFont *pFont = [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular];
+            NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+            ps.lineBreakMode = NSLineBreakByTruncatingHead;
+            NSDictionary *pAttrs = @{
+                NSFontAttributeName: pFont,
+                NSForegroundColorAttributeName: wb_ink(0.86),
+                NSParagraphStyleAttributeName: ps,
+            };
+            CGFloat lineH = ceil(pFont.ascender - pFont.descender);
+            CGFloat py = LATCHED_H + floor((PREVIEW_EXTRA_H - lineH) * 0.5);
+            NSRect topRect = NSMakeRect(10.0, py, b.size.width - 20.0, lineH);
+            [self.partialText drawWithRect:topRect
+                                   options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine
+                                attributes:pAttrs];
+            [wb_ink(0.08) set];
+            [[NSBezierPath bezierPathWithRect:NSMakeRect(1.0, LATCHED_H, b.size.width - 2.0, 1.0)] fill];
+        }
+
+        CGFloat inset = (bar.size.height - LATCHED_BTN) * 0.5;
+        self.cancelRect = NSMakeRect(inset + 2.0, bar.origin.y + inset, LATCHED_BTN, LATCHED_BTN);
+        self.stopRect = NSMakeRect(bar.size.width - inset - LATCHED_BTN - 2.0, bar.origin.y + inset, LATCHED_BTN, LATCHED_BTN);
         [self drawActionButton:self.cancelRect isConfirm:NO hot:(self.hotTarget == 1) pressed:(self.pressedTarget == 1)];
         [self drawActionButton:self.stopRect isConfirm:YES hot:(self.hotTarget == 2) pressed:(self.pressedTarget == 2)];
 
@@ -341,7 +440,7 @@ static void (*g_on_copy)(const char *) = NULL;
         CGFloat dotX = NSMaxX(self.cancelRect) + 8.0;
         CGFloat dotD = 5.0;
         [wb_accent(1.0) set];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(dotX, (b.size.height - dotD) * 0.5, dotD, dotD)] fill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(dotX, bar.origin.y + (bar.size.height - dotD) * 0.5, dotD, dotD)] fill];
 
         NSString *elapsed = [self elapsedMonoString];
         NSDictionary *mAttrs = @{
@@ -351,14 +450,14 @@ static void (*g_on_copy)(const char *) = NULL;
         NSSize esz = [elapsed sizeWithAttributes:mAttrs];
         if (!self.vertical) {
             CGFloat timeX = NSMinX(self.stopRect) - esz.width - 8.0;
-            [elapsed drawAtPoint:NSMakePoint(timeX, (b.size.height - esz.height) * 0.5) withAttributes:mAttrs];
+            [elapsed drawAtPoint:NSMakePoint(timeX, bar.origin.y + (bar.size.height - esz.height) * 0.5) withAttributes:mAttrs];
             CGFloat waveX = dotX + dotD + 7.0;
             CGFloat waveW = fmax(20.0, timeX - waveX - 6.0);
-            [self drawWaveformInRect:NSMakeRect(waveX, 0, waveW, b.size.height) maxH:b.size.height * 0.32];
+            [self drawWaveformInRect:NSMakeRect(waveX, bar.origin.y, waveW, bar.size.height) maxH:bar.size.height * 0.32];
         } else {
             CGFloat waveX = dotX + dotD + 6.0;
             CGFloat waveW = fmax(20.0, NSMinX(self.stopRect) - waveX - 6.0);
-            [self drawWaveformInRect:NSMakeRect(waveX, 0, waveW, b.size.height) maxH:b.size.height * 0.32];
+            [self drawWaveformInRect:NSMakeRect(waveX, 0, waveW, bar.size.height) maxH:bar.size.height * 0.32];
         }
     } else if (self.mode == FFModeWorking) {
         /* Per DESIGN.md Rule 7 & Anti-patterns: NO three-dot spinner.
@@ -382,7 +481,7 @@ static void (*g_on_copy)(const char *) = NULL;
             [dur drawAtPoint:NSMakePoint(b.size.width - dsz.width - 10.0, (b.size.height - dsz.height) * 0.5 + 1.0) withAttributes:dAttrs];
         }
         /* Directional bottom track + accent sweep bar */
-        CGFloat trackX = 8.0, trackW = b.size.width - 16.0, trackY = 3.0, trackH = 1.5;
+        CGFloat trackX = 14.0, trackW = b.size.width - 28.0, trackY = 3.0, trackH = 1.5;
         [wb_track() set];
         [[NSBezierPath bezierPathWithRect:NSMakeRect(trackX, trackY, trackW, trackH)] fill];
         double u = fmod(self.phase * 0.12, 1.0);
@@ -442,7 +541,7 @@ static void (*g_on_copy)(const char *) = NULL;
         self.copyRect = NSMakeRect(w - 76.0, 10.0, 62.0, 26.0);
         CGFloat btnA = (self.pressedTarget == 3) ? 0.78 : (self.hotTarget == 3 ? 1.00 : 0.92);
         [wb_ink(btnA) set];
-        [[NSBezierPath bezierPathWithRoundedRect:self.copyRect xRadius:4.0 yRadius:4.0] fill];
+        [[NSBezierPath bezierPathWithRoundedRect:self.copyRect xRadius:7.0 yRadius:7.0] fill];
         NSDictionary *btnAttrs = @{
             NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular],
             NSForegroundColorAttributeName: wb_surface(),
@@ -457,12 +556,14 @@ static void (*g_on_copy)(const char *) = NULL;
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     NSRect b = self.bounds;
+    CGFloat minDim = fmin(b.size.width, b.size.height);
+    CGFloat rad = (minDim <= 32.0) ? (minDim * 0.5) : WORK_RADIUS;
     [wb_surface() set];
-    [[NSBezierPath bezierPathWithRoundedRect:b xRadius:WORK_RADIUS yRadius:WORK_RADIUS] fill];
+    [[NSBezierPath bezierPathWithRoundedRect:b xRadius:rad yRadius:rad] fill];
 
     NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5)
-                                                         xRadius:WORK_RADIUS - 0.5
-                                                         yRadius:WORK_RADIUS - 0.5];
+                                                         xRadius:rad - 0.5
+                                                         yRadius:rad - 0.5];
     edge.lineWidth = 1.0;
     [wb_ink(0.12) set];
     [edge stroke];
@@ -654,6 +755,25 @@ void ff_overlay_set_position(int32_t pos) {
     });
 }
 
+void ff_overlay_set_partial(const char *utf8_or_null) {
+    NSString *txt = (utf8_or_null && utf8_or_null[0]) ? [NSString stringWithUTF8String:utf8_or_null] : @"";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!g_overlay) return;
+        if (g_overlay.view.mode != FFModeRecording && g_overlay.view.mode != FFModeLatched) return;
+        if ([g_overlay.view.partialText isEqualToString:txt]) return;
+        BOOL had = (g_overlay.view.partialText.length > 0);
+        BOOL has = (txt.length > 0);
+        g_overlay.view.partialText = txt;
+        if (!g_overlay.view.vertical && had != has) {
+            CGFloat baseW = (g_overlay.view.mode == FFModeLatched) ? LATCHED_W : COMPACT_W;
+            CGFloat baseH = (g_overlay.view.mode == FFModeLatched) ? LATCHED_H : COMPACT_H;
+            NSSize sz = has ? NSMakeSize(PREVIEW_W, baseH + PREVIEW_EXTRA_H) : NSMakeSize(baseW, baseH);
+            [g_overlay appearWithSize:sz];
+        }
+        [g_overlay.view setNeedsDisplay:YES];
+    });
+}
+
 void ff_overlay_show_recording(void) {
     reset_levels();
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -661,6 +781,7 @@ void ff_overlay_show_recording(void) {
         NSSize sz = [g_overlay sizeForWidth:COMPACT_W height:COMPACT_H allowVertical:YES];
         g_overlay.panel.ignoresMouseEvents = YES;
         g_overlay.view.vertical = (sz.width < sz.height);
+        g_overlay.view.partialText = @"";
         g_overlay.view.mode = FFModeRecording;
         g_overlay.view.stateStartedAt = CACurrentMediaTime();
         [g_overlay appearWithSize:sz];
@@ -671,9 +792,12 @@ void ff_overlay_show_recording(void) {
 void ff_overlay_show_latched(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!g_overlay) g_overlay = [[FFOverlayController alloc] init];
-        NSSize sz = [g_overlay sizeForWidth:LATCHED_W height:LATCHED_H allowVertical:YES];
+        BOOL hasPreview = (g_overlay.position == 0 && g_overlay.view.partialText.length > 0);
+        NSSize sz = hasPreview
+            ? NSMakeSize(PREVIEW_W, LATCHED_H + PREVIEW_EXTRA_H)
+            : [g_overlay sizeForWidth:LATCHED_W height:LATCHED_H allowVertical:YES];
         g_overlay.panel.ignoresMouseEvents = NO;
-        g_overlay.view.vertical = (sz.width < sz.height);
+        g_overlay.view.vertical = (g_overlay.position == 1 || g_overlay.position == 2);
         if (g_overlay.view.mode != FFModeRecording && g_overlay.view.mode != FFModeLatched) {
             g_overlay.view.stateStartedAt = CACurrentMediaTime();
         }
@@ -689,6 +813,7 @@ void ff_overlay_show_working(void) {
         NSSize sz = [g_overlay sizeForWidth:WORKING_W height:WORKING_H allowVertical:YES];
         g_overlay.panel.ignoresMouseEvents = YES;
         g_overlay.view.vertical = (sz.width < sz.height);
+        g_overlay.view.partialText = @"";
         g_overlay.view.mode = FFModeWorking;
         g_overlay.view.stateStartedAt = CACurrentMediaTime();
         [g_overlay appearWithSize:sz];
@@ -797,9 +922,20 @@ static FFMenuController *g_menu = nil;
     _statusRow.enabled = NO;
     [menu addItem:_statusRow];
 
-    _statsRow = [[NSMenuItem alloc] initWithTitle:@"0 dictations" action:nil keyEquivalent:@""];
-    _statsRow.enabled = NO;
+    _statsRow = [[NSMenuItem alloc] initWithTitle:@"0 dictations" action:@selector(onOpenDashboard:) keyEquivalent:@""];
+    _statsRow.target = self;
+    _statsRow.tag = 0;
     [menu addItem:_statsRow];
+
+    NSMenuItem *openApp = [[NSMenuItem alloc] initWithTitle:@"Open Cadent…" action:@selector(onOpenDashboard:) keyEquivalent:@"o"];
+    openApp.target = self;
+    openApp.tag = 0;
+    [menu addItem:openApp];
+
+    NSMenuItem *openHist = [[NSMenuItem alloc] initWithTitle:@"Dictation history…" action:@selector(onOpenDashboard:) keyEquivalent:@"h"];
+    openHist.target = self;
+    openHist.tag = 1;
+    [menu addItem:openHist];
 
     _axItem = [[NSMenuItem alloc] initWithTitle:@"Grant Accessibility permission…" action:@selector(onOpenAccessibility:) keyEquivalent:@""];
     _axItem.target = self;
@@ -1057,6 +1193,9 @@ static FFMenuController *g_menu = nil;
     }
 }
 
+- (void)onOpenDashboard:(NSMenuItem *)it {
+    if (self.cbs.on_open_dashboard) self.cbs.on_open_dashboard((int32_t)it.tag);
+}
 - (void)onToggleListen:(id)s  { (void)s; if (self.cbs.on_toggle_listening) self.cbs.on_toggle_listening(); }
 - (void)onToggleLlm:(id)s     { (void)s; if (self.cbs.on_toggle_llm) self.cbs.on_toggle_llm(); }
 - (void)onOpenAccessibility:(id)s { (void)s; if (self.cbs.on_open_accessibility) self.cbs.on_open_accessibility(); }

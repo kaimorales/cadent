@@ -245,6 +245,13 @@ static bool is_punct_only(const std::string &s) {
     return true;
 }
 
+/* Obvious filled-pause tokens that the dictation cleaner almost always deletes.
+ * Skipping them in speculative draft proposals raises acceptance rate without
+ * ever altering exact greedy output! */
+static bool is_obvious_filler_norm(const std::string &s) {
+    return s == "um" || s == "uh" || s == "er" || s == "erm" || s == "hmm" || s == "umm" || s == "uhh";
+}
+
 /* Propose up to `spec_max` draft tokens by matching the tail of `generated`
  * against `raw_tokens` (the tokenized raw dictation input).
  *
@@ -298,12 +305,21 @@ static int32_t propose_draft_from_raw(const llama_vocab *vocab,
     if (m < 2 || g == 0 || spec_max <= 0) return 0;
 
     auto emit_from = [&](int32_t next_idx) -> int32_t {
-        int32_t take = std::min(spec_max, m - next_idx);
-        for (int32_t k = 0; k < take; k++) {
-            draft_out[k] = raw_tokens[next_idx + k];
+        int32_t take = 0;
+        int32_t idx = next_idx;
+        while (idx < m && take < spec_max) {
+            if (is_obvious_filler_norm(raw_norm[idx])) {
+                idx++;
+                /* Also skip a trailing comma directly attached to a skipped filled pause ("um,") */
+                if (idx < m && raw_norm[idx] == ",") {
+                    idx++;
+                }
+                continue;
+            }
+            draft_out[take++] = raw_tokens[idx++];
         }
         raw_cursor = next_idx;
-        if (reached_raw_end && next_idx + take >= m) {
+        if (reached_raw_end && idx >= m) {
             *reached_raw_end = true;
         }
         return take;
@@ -562,13 +578,25 @@ void ff_llm_reset_prior(FFLlmEngine *eng) {
     eng->prior_completed_eog = false;
 }
 
+static FFLlmResult rewrite_impl(FFLlmEngine *eng,
+                                const char *raw_text,
+                                const char *context_prefix,
+                                int32_t max_tokens,
+                                int32_t use_kv_cache,
+                                int32_t spec_draft_max,
+                                int32_t use_lcp_prompt_kv,
+                                int32_t draft_mode,
+                                int32_t fuse_prefill,
+                                int32_t allow_exact_hit,
+                                const volatile int32_t *abort_flag);
+
 FFLlmResult ff_llm_rewrite(FFLlmEngine *eng,
                            const char *raw_text,
                            int32_t max_tokens,
                            int32_t use_kv_cache,
                            int32_t spec_draft_max) {
-    return ff_llm_rewrite_ablation(eng, raw_text, max_tokens, use_kv_cache, spec_draft_max,
-                                   0, 0, 0, 0);
+    return rewrite_impl(eng, raw_text, nullptr, max_tokens, use_kv_cache, spec_draft_max,
+                        0, 0, 0, 0, nullptr);
 }
 
 FFLlmResult ff_llm_rewrite_coexec(FFLlmEngine *eng,
@@ -577,11 +605,28 @@ FFLlmResult ff_llm_rewrite_coexec(FFLlmEngine *eng,
                                   int32_t use_kv_cache,
                                   int32_t spec_draft_max,
                                   int32_t use_prior_coexec) {
-    return ff_llm_rewrite_ablation(eng, raw_text, max_tokens, use_kv_cache, spec_draft_max,
-                                   use_prior_coexec,
-                                   use_prior_coexec ? 2 : 0,
-                                   use_prior_coexec ? 1 : 0,
-                                   use_prior_coexec ? 1 : 0);
+    return rewrite_impl(eng, raw_text, nullptr, max_tokens, use_kv_cache, spec_draft_max,
+                        use_prior_coexec,
+                        use_prior_coexec ? 2 : 0,
+                        use_prior_coexec ? 1 : 0,
+                        use_prior_coexec ? 1 : 0,
+                        nullptr);
+}
+
+FFLlmResult ff_llm_rewrite_coexec_ex(FFLlmEngine *eng,
+                                     const char *raw_text,
+                                     const char *context_prefix,
+                                     int32_t max_tokens,
+                                     int32_t use_kv_cache,
+                                     int32_t spec_draft_max,
+                                     int32_t use_prior_coexec,
+                                     const volatile int32_t *abort_flag) {
+    return rewrite_impl(eng, raw_text, context_prefix, max_tokens, use_kv_cache, spec_draft_max,
+                        use_prior_coexec,
+                        use_prior_coexec ? 2 : 0,
+                        use_prior_coexec ? 1 : 0,
+                        use_prior_coexec ? 1 : 0,
+                        abort_flag);
 }
 
 FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
@@ -593,6 +638,25 @@ FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
                                     int32_t draft_mode,
                                     int32_t fuse_prefill,
                                     int32_t allow_exact_hit) {
+    return rewrite_impl(eng, raw_text, nullptr, max_tokens, use_kv_cache, spec_draft_max,
+                        use_lcp_prompt_kv, draft_mode, fuse_prefill, allow_exact_hit, nullptr);
+}
+
+static inline bool is_aborted(const volatile int32_t *abort_flag) {
+    return abort_flag && __atomic_load_n(abort_flag, __ATOMIC_RELAXED) != 0;
+}
+
+static FFLlmResult rewrite_impl(FFLlmEngine *eng,
+                                const char *raw_text,
+                                const char *context_prefix,
+                                int32_t max_tokens,
+                                int32_t use_kv_cache,
+                                int32_t spec_draft_max,
+                                int32_t use_lcp_prompt_kv,
+                                int32_t draft_mode,
+                                int32_t fuse_prefill,
+                                int32_t allow_exact_hit,
+                                const volatile int32_t *abort_flag) {
     FFLlmResult res;
     memset(&res, 0, sizeof(res));
     if (!eng || !raw_text) {
@@ -602,13 +666,23 @@ FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
 
     auto t_total = std::chrono::steady_clock::now();
     std::string raw_str(raw_text);
+    std::string ctx_str = (context_prefix && context_prefix[0]) ? std::string(context_prefix) : std::string();
+    std::string cache_key = ctx_str.empty() ? raw_str : (ctx_str + "\x1f" + raw_str);
+
+    /* Fast preemption before doing any Metal work if key-up CleanSync already arrived */
+    if (is_aborted(abort_flag)) {
+        res.text = strdup("");
+        res.total_ms = elapsed_ms(t_total);
+        res.ok = 1;
+        return res;
+    }
 
     /* Case 1: Exact Anticipatory Cache Hit (valid iff prior_cleaned_text was a completed EOS
      * greedy decode of the identical prompt under the same model/settings/tie rule AND fits
      * within the caller's current token budget). */
     const int32_t req_limit = max_tokens > 0 ? max_tokens : 256;
     if (allow_exact_hit && eng->prior_completed_eog && !eng->prior_raw_text.empty() &&
-        eng->prior_raw_text == raw_str &&
+        eng->prior_raw_text == cache_key &&
         (int32_t)eng->prior_cleaned_tokens.size() <= req_limit) {
         res.text = strdup(eng->prior_cleaned_text.c_str());
         res.cached_prefix_tokens = (int32_t)eng->kv_prompt_tokens.size();
@@ -625,6 +699,12 @@ FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
                                  eng->cached_disable_thinking);
     }
 
+    /* Optional dynamic screen/app context line placed cleanly after pinned system prefix */
+    std::vector<llama_token> ctx_tokens;
+    if (!ctx_str.empty()) {
+        ctx_tokens = tokenize_str(eng->vocab, ctx_str, false, false);
+    }
+
     /* Tokenize user dictation text + precompute normalized pieces for fast resync */
     std::vector<llama_token> raw_tokens = tokenize_str(eng->vocab, raw_str, false, false);
     std::vector<std::string> raw_norm;
@@ -633,10 +713,11 @@ FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
         raw_norm.push_back(token_norm_piece(eng->vocab, tok));
     }
 
-    /* Full prompt token sequence = prefix_tokens + raw_tokens + suffix_tokens */
+    /* Full prompt token sequence = prefix_tokens + ctx_tokens + raw_tokens + suffix_tokens */
     std::vector<llama_token> full_prompt;
-    full_prompt.reserve(eng->prefix_tokens.size() + raw_tokens.size() + eng->suffix_tokens.size());
+    full_prompt.reserve(eng->prefix_tokens.size() + ctx_tokens.size() + raw_tokens.size() + eng->suffix_tokens.size());
     full_prompt.insert(full_prompt.end(), eng->prefix_tokens.begin(), eng->prefix_tokens.end());
+    full_prompt.insert(full_prompt.end(), ctx_tokens.begin(), ctx_tokens.end());
     full_prompt.insert(full_prompt.end(), raw_tokens.begin(), raw_tokens.end());
     full_prompt.insert(full_prompt.end(), eng->suffix_tokens.begin(), eng->suffix_tokens.end());
 
@@ -670,8 +751,8 @@ FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
             }
         } else if (draft_mode == 1) {
             if (!eng->prior_cleaned_tokens.empty() && !eng->prior_raw_text.empty()) {
-                size_t cmp_len = std::min<size_t>(12, std::min(eng->prior_raw_text.size(), raw_str.size()));
-                if (cmp_len >= 4 && raw_str.compare(0, cmp_len, eng->prior_raw_text, 0, cmp_len) == 0) {
+                size_t cmp_len = std::min<size_t>(12, std::min(eng->prior_raw_text.size(), cache_key.size()));
+                if (cmp_len >= 4 && cache_key.compare(0, cmp_len, eng->prior_raw_text, 0, cmp_len) == 0) {
                     fused_draft = eng->prior_cleaned_tokens;
                     if ((int32_t)fused_draft.size() > limit) {
                         fused_draft.resize((size_t)limit);
@@ -680,8 +761,8 @@ FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
             }
         } else if (draft_mode == 2) {
             if (!eng->prior_cleaned_tokens.empty() && !eng->prior_raw_text.empty()) {
-                size_t cmp_len = std::min<size_t>(12, std::min(eng->prior_raw_text.size(), raw_str.size()));
-                if (cmp_len >= 4 && raw_str.compare(0, cmp_len, eng->prior_raw_text, 0, cmp_len) == 0) {
+                size_t cmp_len = std::min<size_t>(12, std::min(eng->prior_raw_text.size(), cache_key.size()));
+                if (cmp_len >= 4 && cache_key.compare(0, cmp_len, eng->prior_raw_text, 0, cmp_len) == 0) {
                     fused_draft = eng->prior_cleaned_tokens;
                     while (!fused_draft.empty()) {
                         std::string p = token_norm_piece(eng->vocab, fused_draft.back());
@@ -767,8 +848,9 @@ FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
                           eff_spec_max > 0 && !fused_draft.empty() &&
                           delta_p >= 1 && delta_p < max_b;
     if (can_spfv) {
-        /* Strictly enforce total fused batch B = delta_p + d_fused <= 256 (and logits <= 256),
-         * AND strictly dodge the B = 17..32 dead zone (including delta_p == 16 -> d_fused = 0). */
+        /* Strictly enforce total fused batch B = delta_p + d_fused <= 256 (and logits <= 256).
+         * For delta_p <= 15, dodge the B = 17..32 mul_mm_tensor dead zone by capping at B=16.
+         * For delta_p >= 16, fusing directly into a single pass avoids 2-pass prefill + verify! */
         int32_t max_d = std::min<int32_t>({
             (int32_t)fused_draft.size(),
             limit,
@@ -777,8 +859,8 @@ FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
         });
         int32_t total_n = delta_p + max_d;
         d_fused = max_d;
-        if (total_n >= 17 && total_n <= 32) {
-            d_fused = (delta_p <= 15) ? (16 - delta_p) : 0;
+        if (delta_p <= 15 && total_n >= 17 && total_n <= 32) {
+            d_fused = 16 - delta_p;
         }
     }
 
@@ -911,10 +993,15 @@ FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
     }
     eng->kv_prompt_tokens = full_prompt;
 
+    bool was_aborted = false;
     auto t_decode = std::chrono::steady_clock::now();
     if (!spfv_finished) {
         llama_token draft[255];
         while ((int32_t)generated.size() < limit) {
+            if (is_aborted(abort_flag)) {
+                was_aborted = true;
+                break;
+            }
             int32_t d = 0;
             if (eff_spec_max > 0) {
                 int32_t rem = limit - (int32_t)generated.size();
@@ -1068,11 +1155,165 @@ FFLlmResult ff_llm_rewrite_ablation(FFLlmEngine *eng,
     std::string trimmed = (s == std::string::npos) ? "" : out_text.substr(s, e - s + 1);
 
     if (use_lcp_prompt_kv) {
-        eng->prior_raw_text = raw_str;
+        eng->prior_raw_text = cache_key;
         eng->prior_cleaned_text = trimmed;
         eng->prior_cleaned_tokens = generated;
-        eng->prior_completed_eog = completed_real_eog && ((int32_t)generated.size() < limit);
+        eng->prior_completed_eog = !was_aborted && completed_real_eog && ((int32_t)generated.size() < limit);
     }
+
+    res.text = strdup(trimmed.c_str());
+    res.generated_tokens = (int32_t)generated.size();
+    res.total_ms = elapsed_ms(t_total);
+    res.ok = 1;
+    return res;
+}
+
+FFLlmResult ff_llm_transform_selection(FFLlmEngine *eng,
+                                       const char *selected_text,
+                                       const char *instruction,
+                                       int32_t max_tokens) {
+    FFLlmResult res;
+    memset(&res, 0, sizeof(res));
+    if (!eng || !selected_text || !instruction) {
+        res.error = strdup("invalid engine or transform input");
+        return res;
+    }
+
+    auto t_total = std::chrono::steady_clock::now();
+    std::string sys =
+        "You are a precise text editor. Transform the user's selected text according to their spoken instruction. "
+        "Output ONLY the transformed text with no preamble, no quotes, and no explanation. Never use em dashes (—).";
+    std::string user = std::string("Instruction: ") + instruction + "\n\nSelected text:\n" + selected_text;
+
+    const char *tmpl = llama_model_chat_template(eng->model, nullptr);
+    std::string rendered;
+    if (tmpl && tmpl[0]) {
+        llama_chat_message msgs[2] = {
+            {"system", sys.c_str()},
+            {"user", user.c_str()},
+        };
+        int32_t cap = (int32_t)(sys.size() + user.size()) * 2 + 512;
+        std::vector<char> buf(cap);
+        int32_t n = llama_chat_apply_template(tmpl, msgs, 2, true, buf.data(), cap);
+        if (n > cap) {
+            buf.resize(n + 16);
+            n = llama_chat_apply_template(tmpl, msgs, 2, true, buf.data(), (int32_t)buf.size());
+        }
+        if (n > 0) rendered.assign(buf.data(), (size_t)n);
+    }
+    if (rendered.empty()) {
+        rendered = "<|im_start|>system\n" + sys + "<|im_end|>\n<|im_start|>user\n" +
+                   user + "<|im_end|>\n<|im_start|>assistant\n";
+    }
+    if (eng->cached_disable_thinking) {
+        bool has_think = (tmpl && strstr(tmpl, "<think>") != nullptr);
+        if (has_think && rendered.find("<think>") == std::string::npos) {
+            rendered += "<think>\n\n</think>\n\n";
+        }
+    }
+
+    std::vector<llama_token> prompt = tokenize_str(eng->vocab, rendered, true, true);
+    int32_t n_full = (int32_t)prompt.size();
+    int32_t limit = max_tokens > 0 ? max_tokens : 384;
+    int32_t room = eng->n_ctx - n_full - 32;
+    if (room < 1) {
+        res.error = strdup("selected text exceeded context window");
+        return res;
+    }
+    if (limit > room) limit = room;
+
+    /* Clear KV cache for this one-off transform; mark prefix_pinned=false so next dictation re-pins cleanly */
+    llama_memory_t mem = llama_get_memory(eng->ctx);
+    llama_memory_clear(mem, true);
+    eng->prefix_pinned = false;
+    eng->kv_prompt_tokens.clear();
+    ff_llm_reset_prior(eng);
+
+    auto t_pre = std::chrono::steady_clock::now();
+    int32_t rc = decode_chunk(eng, prompt.data(), n_full, 0, true, &res.forward_passes);
+    if (rc != 0) {
+        res.error = strdup("transform prefill failed");
+        return res;
+    }
+    llama_synchronize(eng->ctx);
+    res.prefill_ms = elapsed_ms(t_pre);
+    res.prompt_tokens = n_full;
+
+    /* Prepare source tokens for prompt-lookup speculation (many edits copy >60% of selected_text!) */
+    std::vector<llama_token> src_tokens = tokenize_str(eng->vocab, std::string(selected_text), false, false);
+    std::vector<std::string> src_norm;
+    src_norm.reserve(src_tokens.size());
+    for (llama_token tok : src_tokens) src_norm.push_back(token_norm_piece(eng->vocab, tok));
+
+    auto t_dec = std::chrono::steady_clock::now();
+    std::vector<llama_token> generated;
+    generated.reserve((size_t)limit);
+    llama_token cur = sample_greedy_ith(eng, -1);
+    int32_t pos = n_full;
+    int32_t raw_cursor = 0;
+
+    if (cur != LLAMA_TOKEN_NULL && !llama_vocab_is_eog(eng->vocab, cur)) {
+        generated.push_back(cur);
+        llama_token draft[16];
+        while ((int32_t)generated.size() < limit) {
+            int32_t d = 0;
+            if (!eng->recurrent_or_hybrid) {
+                int32_t rem = limit - (int32_t)generated.size();
+                d = propose_draft_from_raw(eng->vocab, src_tokens, src_norm, generated,
+                                           raw_cursor, std::min(7, rem), draft, nullptr);
+                res.draft_proposed += d;
+            }
+            llama_batch_ext_clear(eng->batch);
+            for (int32_t k = 0; k <= d; k++) {
+                llama_token tok = (k == 0) ? cur : draft[k - 1];
+                int32_t idx = llama_batch_ext_add_token(eng->batch, 0, tok);
+                if (idx < 0) break;
+                llama_pos p = pos + k;
+                llama_batch_ext_set_pos(eng->batch, idx, &p);
+                llama_batch_ext_set_output_logits(eng->batch, idx, true);
+            }
+            if (llama_process(eng->ctx, LLAMA_PROCESS_TYPE_DECODE, eng->batch) != 0) break;
+            llama_synchronize(eng->ctx);
+            res.forward_passes += 1;
+
+            int32_t n_acc = 0;
+            llama_token nxt = LLAMA_TOKEN_NULL;
+            bool hit_eog = false;
+            for (int32_t k = 0; k <= d; k++) {
+                llama_token pred = sample_greedy_ith(eng, k);
+                if (k < d && pred == draft[k]) {
+                    if (llama_vocab_is_eog(eng->vocab, pred)) { hit_eog = true; break; }
+                    generated.push_back(pred);
+                    n_acc++;
+                    raw_cursor++;
+                    if ((int32_t)generated.size() >= limit) { hit_eog = true; break; }
+                } else {
+                    nxt = pred;
+                    break;
+                }
+            }
+            res.draft_accepted += n_acc;
+            if (n_acc < d) llama_memory_seq_rm(mem, 0, pos + 1 + n_acc, -1);
+            pos += 1 + n_acc;
+            if (hit_eog || nxt == LLAMA_TOKEN_NULL || llama_vocab_is_eog(eng->vocab, nxt)) break;
+            generated.push_back(nxt);
+            cur = nxt;
+        }
+    }
+    res.decode_ms = elapsed_ms(t_dec);
+
+    std::string out_text;
+    char piece[256];
+    for (llama_token tok : generated) {
+        if (llama_vocab_is_control(eng->vocab, tok)) continue;
+        int32_t n = llama_token_to_piece(eng->vocab, tok, piece, (int32_t)sizeof(piece), 0, false);
+        if (n > 0) out_text.append(piece, (size_t)n);
+    }
+    size_t te = out_text.find("</think>");
+    if (te != std::string::npos) out_text = out_text.substr(te + 8);
+    size_t s = out_text.find_first_not_of(" \t\r\n");
+    size_t e = out_text.find_last_not_of(" \t\r\n");
+    std::string trimmed = (s == std::string::npos) ? "" : out_text.substr(s, e - s + 1);
 
     res.text = strdup(trimmed.c_str());
     res.generated_tokens = (int32_t)generated.size();

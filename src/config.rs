@@ -98,6 +98,8 @@ pub struct LlmConfig {
 pub struct StyleConfig {
     pub preset: String, // "formal" | "casual" | "very_casual"
     pub rules: String,
+    /// Automatically adapt tone & code formatting per frontmost app (Cursor/Xcode -> code, Slack/Messages -> casual)
+    pub auto_app_profiles: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,12 +118,16 @@ pub struct OutputConfig {
     pub trailing_space: bool,
     pub scrub_unicode: bool,
     pub voice_commands: bool,
+    /// Edit-by-Voice: when text is selected and you speak a transform command ("make this concise"), rewrite in place
+    pub voice_transform: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OverlayConfig {
     pub position: String, // "bottom" | "left" | "right"
+    /// Show quiet 1-line live partial transcript on the floating HUD while speaking
+    pub live_preview: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -219,6 +225,7 @@ impl Default for StyleConfig {
         Self {
             preset: "formal".into(),
             rules: String::new(),
+            auto_app_profiles: true,
         }
     }
 }
@@ -247,6 +254,7 @@ impl Default for OutputConfig {
             trailing_space: true,
             scrub_unicode: true,
             voice_commands: true,
+            voice_transform: true,
         }
     }
 }
@@ -255,6 +263,7 @@ impl Default for OverlayConfig {
     fn default() -> Self {
         Self {
             position: "bottom".into(),
+            live_preview: true,
         }
     }
 }

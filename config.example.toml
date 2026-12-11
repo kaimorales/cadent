@@ -76,6 +76,8 @@ sanity_min_overlap = 0.40
 preset = "formal"
 # Optional extra style instruction (leave empty for default clean dictation)
 rules = ""
+# Automatically adapt formatting per frontmost app (Cursor/Xcode -> code, Slack/Messages -> casual)
+auto_app_profiles = true
 
 [context]
 enabled = true
@@ -91,10 +93,14 @@ restore_clipboard = true
 trailing_space = true
 scrub_unicode = true
 voice_commands = true
+# Edit by voice: highlight text and speak a command ("make this concise", "turn this into bullet points")
+voice_transform = true
 
 [overlay]
 # "bottom" | "left" | "right"
 position = "bottom"
+# Show quiet single-line live streaming transcript preview above the floating HUD while speaking
+live_preview = true
 
 # Single-pass Aho-Corasick custom dictionary (also injected into LLM spellings)
 [[dictionary]]

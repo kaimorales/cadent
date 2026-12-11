@@ -5,6 +5,7 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=objc/macos_bridge.h");
     println!("cargo:rerun-if-changed=objc/ui.m");
+    println!("cargo:rerun-if-changed=objc/dashboard.m");
     println!("cargo:rerun-if-changed=objc/speech.m");
     println!("cargo:rerun-if-changed=objc/clipboard.m");
     println!("cargo:rerun-if-changed=objc/coreml_asr.m");
@@ -15,6 +16,7 @@ fn main() {
     // 1. Objective-C macOS bridge (AppKit pill + menu bar + SFSpeech + clipboard + CoreML ANE ASR)
     cc::Build::new()
         .file("objc/ui.m")
+        .file("objc/dashboard.m")
         .file("objc/speech.m")
         .file("objc/clipboard.m")
         .file("objc/coreml_asr.m")

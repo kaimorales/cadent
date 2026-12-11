@@ -220,6 +220,7 @@ pub struct FocusedTarget {
     pub before: Option<String>,
     pub after_char: Option<char>,
     pub selected_starts_upper: bool,
+    pub selected_text: Option<String>,
 }
 
 impl FocusedTarget {
@@ -260,6 +261,7 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
             before: None,
             after_char: None,
             selected_starts_upper: false,
+            selected_text: None,
         };
     }
     unsafe {
@@ -272,6 +274,7 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
                 before: None,
                 after_char: None,
                 selected_starts_upper: false,
+                selected_text: None,
             };
         }
         let low_app = app_name.trim().to_lowercase();
@@ -293,6 +296,7 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
                     before: None,
                     after_char: None,
                     selected_starts_upper: false,
+                    selected_text: None,
                 };
             }
         };
@@ -319,6 +323,7 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
                 before: None,
                 after_char: None,
                 selected_starts_upper: false,
+                selected_text: None,
             };
         }
         // 2. Container element inside an explicit non-editor app (Finder Desktop, Preview, Settings)
@@ -337,6 +342,7 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
                 before: None,
                 after_char: None,
                 selected_starts_upper: false,
+                selected_text: None,
             };
         }
 
@@ -357,6 +363,7 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
         let mut before = None;
         let mut after_char = None;
         let mut selected_starts_upper = false;
+        let mut selected_text: Option<String> = None;
         if EDITABLE_ROLES.contains(&role.as_str()) {
             if let (Some(rng), Some(val)) = (
                 ax_attr_range(el, "AXSelectedTextRange"),
@@ -395,11 +402,28 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
                 before = Some(prefix[slice_start..].to_string());
                 after_char = val[end_byte..].chars().next();
                 if rng.length > 0 && end_byte > start_byte {
-                    selected_starts_upper = val[start_byte..end_byte]
+                    let sel = &val[start_byte..end_byte];
+                    selected_starts_upper = sel
                         .chars()
                         .next()
                         .map(|c| c.is_uppercase())
                         .unwrap_or(false);
+                    if sel.len() <= 4000 {
+                        selected_text = Some(sel.to_string());
+                    }
+                }
+            }
+            // Fallback for Electron/WebKit controls that expose AXSelectedText directly without AXValue
+            if selected_text.is_none() {
+                if let Some(sel) = ax_attr_string(el, "AXSelectedText") {
+                    if !sel.trim().is_empty() && sel.len() <= 4000 {
+                        selected_starts_upper = sel
+                            .chars()
+                            .next()
+                            .map(|c| c.is_uppercase())
+                            .unwrap_or(false);
+                        selected_text = Some(sel);
+                    }
                 }
             }
         }
@@ -411,6 +435,7 @@ pub fn probe_focused_target(app_name: &str, prefer_ax_insert: bool, before_chars
             before,
             after_char,
             selected_starts_upper,
+            selected_text,
         }
     }
 }

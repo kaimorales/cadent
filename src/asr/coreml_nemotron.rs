@@ -10,7 +10,7 @@ use crate::asr::{AsrBackend, AsrOutput};
 use crate::ffi::{
     FFCoreMLNemotron, ff_coreml_nemotron_create, ff_coreml_nemotron_destroy,
     ff_coreml_nemotron_finish, ff_coreml_nemotron_get_partial, ff_coreml_nemotron_push_pcm,
-    ff_coreml_nemotron_reset, take_c_string, to_cstring,
+    ff_coreml_nemotron_reset, ff_coreml_nemotron_set_context, take_c_string, to_cstring,
 };
 use anyhow::Result;
 use std::path::Path;
@@ -47,12 +47,30 @@ impl AsrBackend for CoreMlNemotronBackend {
         "nemotron-ane"
     }
 
-    fn start_session(&mut self, _context_hints: &[String], _await_context: bool) -> Result<()> {
+    fn start_session(&mut self, context_hints: &[String], _await_context: bool) -> Result<()> {
         unsafe { ff_coreml_nemotron_reset(self.ptr) };
+        if context_hints.is_empty() {
+            unsafe { ff_coreml_nemotron_set_context(self.ptr, std::ptr::null(), 0) };
+        } else {
+            self.apply_context(context_hints);
+        }
         Ok(())
     }
 
-    fn apply_context(&mut self, _context_hints: &[String]) {}
+    fn apply_context(&mut self, context_hints: &[String]) {
+        if context_hints.is_empty() {
+            return;
+        }
+        let cstrs: Vec<std::ffi::CString> = context_hints
+            .iter()
+            .take(64)
+            .map(|s| to_cstring(s))
+            .collect();
+        let ptrs: Vec<*const std::os::raw::c_char> = cstrs.iter().map(|c| c.as_ptr()).collect();
+        unsafe {
+            ff_coreml_nemotron_set_context(self.ptr, ptrs.as_ptr(), ptrs.len() as i32);
+        }
+    }
 
     fn push_audio(&mut self, samples_16k: &[f32]) {
         if samples_16k.is_empty() {

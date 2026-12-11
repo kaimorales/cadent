@@ -12,7 +12,24 @@ use std::sync::LazyLock;
 static RE_STUTTER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b([a-z']+)(?:\s+([a-z']+))?\b").unwrap());
 static RE_COMMAND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:^|[.,!?;:]\s*)\b(new\s+line|new\s+paragraph)\b[.,!?;:]?\s*").unwrap()
+    Regex::new(r"(?i)(?:^|[.,!?;:]\s*)\b(new\s+line|new\s+paragraph|bullet\s+point)\b[.,!?;:]?\s*")
+        .unwrap()
+});
+static RE_ISOLATED_FILLER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:um+|uh+|er+|erm|hmm+)\b[,.]?").unwrap()
+});
+static RE_SELF_CORRECT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:wait\s+no|no\s+wait|actually\s+wait|actually\s+no|make\s+that|sorry\s+i\s+meant|i\s+meant|let\s+me\s+rephrase|or\s+rather)\b",
+    )
+    .unwrap()
+});
+static RE_CODE_EXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b([a-z0-9_\-]+)\s+dot\s+(rs|ts|tsx|js|jsx|py|go|cpp|hpp|c|h|m|mm|md|json|toml|yaml|yml|sql|sh|css|html|swift|txt)\b")
+        .unwrap()
+});
+static RE_CODE_FLAG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\bdash\s+dash\s+([a-z][a-z0-9\-]*)\b").unwrap()
 });
 static RE_AFTER_NL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n([a-z])").unwrap());
 static RE_GREETING_COMMA: LazyLock<Regex> =
@@ -84,25 +101,68 @@ impl FastPipeline {
             }
         }
         s = destutter(&s);
-        if self.voice_commands && s.to_lowercase().contains("new") {
-            s = apply_voice_commands(&s);
+        if self.voice_commands {
+            let low = s.to_lowercase();
+            if low.contains("new") || low.contains("bullet") {
+                s = apply_voice_commands(&s);
+            }
         }
         s = self.apply_dictionary(&s);
+        if !known.is_empty() {
+            s = apply_context_terms(&s, known);
+        }
         s.trim().to_string()
     }
 
     /// Post-LLM (or plain fast-path) deterministic finish (<0.05 ms).
     pub fn finish(&self, text: &str) -> String {
+        self.finish_with_style(text, &self.preset, &[], false)
+    }
+
+    /// Post-LLM deterministic finish with per-app style preset, screen terms, and optional code mode.
+    pub fn finish_with_style(
+        &self,
+        text: &str,
+        preset: &str,
+        context_terms: &[String],
+        code_mode: bool,
+    ) -> String {
         if text.trim().is_empty() {
             return String::new();
         }
-        let mut s = apply_preset(text, &self.preset);
+        let mut s = apply_preset(text, preset);
+        if code_mode {
+            s = apply_code_formatting(&s);
+        }
         s = self.apply_dictionary(&s);
+        if !context_terms.is_empty() {
+            s = apply_context_terms(&s, context_terms);
+        }
         s = self.apply_snippets(&s);
         if self.scrub_unicode {
             s = scrub_unicode(&s);
         }
         s.trim().to_string()
+    }
+
+    /// Fast deterministic cleanup for short utterances that bypass the LLM (< min_words).
+    pub fn clean_short_fast(&self, text: &str) -> String {
+        let stripped = RE_ISOLATED_FILLER.replace_all(text, " ");
+        let collapsed: String = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+        let trimmed = collapsed.trim().trim_start_matches([',', ';', ':']).trim();
+        if trimmed.is_empty() {
+            return text.trim().to_string();
+        }
+        // Re-capitalize first letter if stripping a leading filler left it lowercase
+        let mut chs = trimmed.chars();
+        if let Some(first) = chs.next() {
+            if first.is_lowercase()
+                && text.trim().chars().next().is_some_and(|c| c.is_uppercase())
+            {
+                return format!("{}{}", first.to_uppercase(), chs.as_str());
+            }
+        }
+        trimmed.to_string()
     }
 
     pub fn apply_dictionary(&self, text: &str) -> String {
@@ -276,9 +336,11 @@ pub fn destutter(text: &str) -> String {
 
 fn apply_voice_commands(text: &str) -> String {
     let replaced = RE_COMMAND.replace_all(text, |caps: &regex::Captures| {
-        let cmd = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-        if cmd.to_lowercase().contains("paragraph") {
+        let cmd = caps.get(1).map(|m| m.as_str()).unwrap_or("").to_lowercase();
+        if cmd.contains("paragraph") {
             "\n\n"
+        } else if cmd.contains("bullet") {
+            "\n- "
         } else {
             "\n"
         }
@@ -287,6 +349,214 @@ fn apply_voice_commands(text: &str) -> String {
         format!("\n{}", caps[1].to_uppercase())
     });
     capped.trim_matches(' ').to_string()
+}
+
+/// Code-editor deterministic formatting ("engine dot rs" -> "engine.rs", "dash dash release" -> "--release").
+pub fn apply_code_formatting(text: &str) -> String {
+    let s1 = RE_CODE_EXT.replace_all(text, |caps: &regex::Captures| {
+        format!("{}.{}", &caps[1], caps[2].to_lowercase())
+    });
+    let s2 = RE_CODE_FLAG.replace_all(&s1, |caps: &regex::Captures| {
+        format!("--{}", caps[1].to_lowercase())
+    });
+    s2.into_owned()
+}
+
+fn skeleton_norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Sub-millisecond normalized-skeleton matcher: restores exact casing/underscores/camelCase
+/// of known dictionary & on-screen terms even when ASR splits them into multiple words
+/// (e.g. "core audio" -> "CoreAudio", "handle hot key" -> "handle_hotkey", "c g event tap" -> "CGEventTap").
+pub fn apply_context_terms(text: &str, terms: &[String]) -> String {
+    if text.is_empty() || terms.is_empty() {
+        return text.to_string();
+    }
+    // Build skeleton -> canonical term map for multi-char special terms (camelCase, snake_case, acronyms, multi-word)
+    let mut map: Vec<(String, &str)> = Vec::new();
+    for t in terms.iter().take(64) {
+        let trimmed = t.trim();
+        if trimmed.len() < 4 {
+            continue;
+        }
+        let has_special = trimmed.contains('_')
+            || trimmed.contains('-')
+            || trimmed.contains(' ')
+            || trimmed.chars().skip(1).any(|c| c.is_uppercase())
+            || (trimmed.len() >= 3 && trimmed.chars().all(|c| !c.is_lowercase()));
+        if !has_special {
+            continue;
+        }
+        let sk = skeleton_norm(trimmed);
+        if sk.len() >= 5 && !map.iter().any(|(k, _)| k == &sk) {
+            map.push((sk, trimmed));
+        }
+    }
+    if map.is_empty() {
+        return text.to_string();
+    }
+
+    // Tokenize into words preserving exact byte spans so punctuation & whitespace remain intact
+    let bytes = text.as_bytes();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            spans.push((start, i));
+        } else {
+            i += 1;
+        }
+    }
+    if spans.is_empty() {
+        return text.to_string();
+    }
+
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut cursor = 0usize;
+    let mut wi = 0usize;
+    let mut changed = false;
+
+    while wi < spans.len() {
+        let mut matched: Option<(usize, &str)> = None;
+        // Try 4-word down to 1-word contiguous spans separated only by single spaces/hyphens
+        let max_n = (spans.len() - wi).min(4);
+        for n in (1..=max_n).rev() {
+            let mut gap_ok = true;
+            for k in 0..(n - 1) {
+                let gap = &text[spans[wi + k].1..spans[wi + k + 1].0];
+                if gap != " " && gap != "-" {
+                    gap_ok = false;
+                    break;
+                }
+            }
+            if !gap_ok {
+                continue;
+            }
+            let raw_span = &text[spans[wi].0..spans[wi + n - 1].1];
+            let sk = skeleton_norm(raw_span);
+            if let Some((_, canon)) = map.iter().find(|(k, _)| k == &sk) {
+                if raw_span != *canon {
+                    matched = Some((n, *canon));
+                    break;
+                } else {
+                    // Already exact match — advance past this span
+                    matched = Some((n, raw_span));
+                    break;
+                }
+            }
+        }
+        if let Some((n, repl)) = matched {
+            let start = spans[wi].0;
+            let end = spans[wi + n - 1].1;
+            if &text[start..end] != repl {
+                changed = true;
+            }
+            out.push_str(&text[cursor..start]);
+            out.push_str(repl);
+            cursor = end;
+            wi += n;
+        } else {
+            wi += 1;
+        }
+    }
+    if !changed {
+        return text.to_string();
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppProfile {
+    Code,
+    Chat,
+    Prose,
+}
+
+/// Automatically classifies the frontmost macOS app for context-aware style & formatting.
+pub fn classify_app(app_name: &str) -> AppProfile {
+    let low = app_name.trim().to_lowercase();
+    if matches!(
+        low.as_str(),
+        "cursor"
+            | "code"
+            | "visual studio code"
+            | "xcode"
+            | "zed"
+            | "ghostty"
+            | "terminal"
+            | "iterm2"
+            | "warp"
+            | "alacritty"
+            | "kitty"
+            | "wezterm"
+            | "intellij idea"
+            | "rustrover"
+            | "pycharm"
+            | "antigravity"
+    ) {
+        AppProfile::Code
+    } else if matches!(
+        low.as_str(),
+        "slack" | "discord" | "messages" | "whatsapp" | "telegram" | "signal" | "microsoft teams"
+    ) {
+        AppProfile::Chat
+    } else {
+        AppProfile::Prose
+    }
+}
+
+/// Detect when a user with highlighted text is speaking an edit/transform command
+/// (e.g. "make this more concise", "turn this into bullet points", "translate this to Spanish").
+pub fn is_transform_instruction(spoken: &str, selected_text: &str) -> bool {
+    let sel_words = selected_text.split_whitespace().count();
+    let spk_words = spoken.split_whitespace().count();
+    if sel_words < 3 || spk_words < 2 || spk_words > 24 {
+        return false;
+    }
+    let low = spoken.trim().to_lowercase();
+    const PREFIXES: &[&str] = &[
+        "make this ",
+        "make it ",
+        "rewrite this",
+        "rewrite it",
+        "rephrase this",
+        "rephrase it",
+        "summarize this",
+        "summarize it",
+        "shorten this",
+        "shorten it",
+        "condense this",
+        "expand this",
+        "elaborate on this",
+        "translate this",
+        "translate it",
+        "fix this",
+        "fix the grammar",
+        "polish this",
+        "clean this up",
+        "clean up this",
+        "turn this into ",
+        "convert this to ",
+        "convert this into ",
+        "format this as ",
+        "reply to this",
+        "draft a reply",
+        "respond to this",
+        "explain this",
+        "simplify this",
+        "bulletize this",
+        "make these ",
+    ];
+    PREFIXES.iter().any(|p| low.starts_with(p))
 }
 
 fn apply_preset(text: &str, preset: &str) -> String {
@@ -389,13 +659,21 @@ pub fn scrub_unicode(text: &str) -> String {
 }
 
 /// Smart Gate: decides in microseconds whether an utterance genuinely benefits from LLM cleanup.
-/// In "auto" mode, short/clean dictations bypass the LLM entirely (0ms LLM cost!).
+/// In "auto" mode, short/clean dictations bypass the LLM entirely (0ms LLM cost!), while even
+/// 3-4 word self-corrections ("Tuesday wait no Thursday") still get resolved by the LLM!
 pub fn should_run_llm(text: &str, cfg: &LlmConfig) -> bool {
     if !cfg.enabled {
         return false;
     }
     let words = text.split_whitespace().count();
-    if words < cfg.min_words || words > cfg.max_words {
+    if words > cfg.max_words {
+        return false;
+    }
+    // Always let self-corrections >= 3 words through (e.g. "Tuesday wait no Thursday")
+    if words >= 3 && RE_SELF_CORRECT.is_match(text) {
+        return true;
+    }
+    if words < cfg.min_words {
         return false;
     }
     if cfg.mode.eq_ignore_ascii_case("always") {
@@ -491,23 +769,41 @@ pub fn sanity_check(original: &str, raw_out: &str, cfg: &LlmConfig) -> Option<St
         }
     }
 
-    // Length bounds
+    // Length bounds & content-word grounding (catches chatbot replies/hallucinations WITHOUT
+    // falsely rejecting legitimate false-start deletions that shorten a long disfluent utterance!)
     let ratio = (out.len() as f64) / (original.len().max(1) as f64);
-    if ratio < cfg.sanity_min_ratio || ratio > cfg.sanity_max_ratio {
+    let src_content: HashSet<String> = orig_words.into_iter().filter(|w| w.len() > 3).collect();
+    let out_content: HashSet<String> = RE_WORD
+        .find_iter(&low)
+        .map(|m| m.as_str().to_string())
+        .filter(|w| w.len() > 3)
+        .collect();
+    let shared = src_content.intersection(&out_content).count();
+    let out_grounding = if out_content.is_empty() {
+        1.0
+    } else {
+        (shared as f64) / (out_content.len() as f64)
+    };
+    let src_overlap = if src_content.is_empty() {
+        1.0
+    } else {
+        (shared as f64) / (src_content.len() as f64)
+    };
+
+    let min_ratio = if out_grounding >= 0.75 {
+        cfg.sanity_min_ratio.min(0.20)
+    } else {
+        cfg.sanity_min_ratio
+    };
+    if ratio < min_ratio || ratio > cfg.sanity_max_ratio {
         return None;
     }
 
-    // Content-word overlap floor (catches models that reply to a question instead of editing it)
-    let src_content: HashSet<String> = orig_words.into_iter().filter(|w| w.len() > 3).collect();
     if src_content.len() >= 4 {
-        let out_content: HashSet<String> = RE_WORD
-            .find_iter(&low)
-            .map(|m| m.as_str().to_string())
-            .filter(|w| w.len() > 3)
-            .collect();
-        let shared = src_content.intersection(&out_content).count();
-        let overlap = (shared as f64) / (src_content.len() as f64);
-        if overlap < cfg.sanity_min_overlap {
+        // Accept if either source overlap meets threshold OR output is strongly grounded in source (>= 0.65)
+        let ok_overlap = src_overlap >= cfg.sanity_min_overlap
+            || (out_content.len() >= 2 && out_grounding >= 0.65);
+        if !ok_overlap {
             return None;
         }
     }
@@ -555,5 +851,41 @@ mod tests {
             .as_deref(),
             Some("I can't think of any field that they are not involved in.")
         );
+        // Legitimate false-start deletion must NOT be falsely rejected when output is well-grounded
+        let false_start = "um well I think maybe probably someone you know wait someone has to do it and be able to do it right";
+        assert_eq!(
+            sanity_check(
+                false_start,
+                "Someone has to do it and be able to do it right.",
+                &cfg
+            )
+            .as_deref(),
+            Some("Someone has to do it and be able to do it right.")
+        );
+    }
+
+    #[test]
+    fn test_context_skeleton_and_code_mode() {
+        let terms = vec![
+            "CoreAudio".into(),
+            "CGEventTap".into(),
+            "handle_hotkey".into(),
+            "Metal Flash Attention".into(),
+        ];
+        assert_eq!(
+            apply_context_terms("we fixed core audio and handle hot key for c g event tap", &terms),
+            "we fixed CoreAudio and handle_hotkey for CGEventTap"
+        );
+        assert_eq!(
+            apply_code_formatting("open engine dot rs and run dash dash release"),
+            "open engine.rs and run --release"
+        );
+        assert!(is_transform_instruction(
+            "Make this more concise",
+            "We should probably think about scheduling a meeting sometime next week."
+        ));
+        assert!(!is_transform_instruction("Thursday", "Tuesday"));
+        let pipe = FastPipeline::from_config(&Config::default());
+        assert_eq!(pipe.clean_short_fast("Um, sounds good."), "Sounds good.");
     }
 }

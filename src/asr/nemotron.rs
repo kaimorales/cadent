@@ -14,7 +14,10 @@ use tracing::{info, warn};
 pub struct NemotronStreamingBackend {
     nemotron: Nemotron,
     chunk_samples: usize,
+    pad_zeros: Vec<f32>,
     total_samples: usize,
+    trailing_silent_samples: usize,
+    needs_reset: bool,
 }
 
 impl NemotronStreamingBackend {
@@ -41,8 +44,9 @@ impl NemotronStreamingBackend {
             }
         }
         let chunk_samples = nemotron.chunk_samples();
+        let pad_zeros = vec![0.0f32; chunk_samples];
         // Warm up encoder/decoder ONNX sessions with one silent chunk
-        let _ = nemotron.transcribe_chunk(&vec![0.0f32; chunk_samples]);
+        let _ = nemotron.transcribe_chunk(&pad_zeros);
         nemotron.reset();
 
         info!(
@@ -57,7 +61,10 @@ impl NemotronStreamingBackend {
         Ok(Self {
             nemotron,
             chunk_samples,
+            pad_zeros,
             total_samples: 0,
+            trailing_silent_samples: 0,
+            needs_reset: false,
         })
     }
 }
@@ -70,6 +77,8 @@ impl AsrBackend for NemotronStreamingBackend {
     fn start_session(&mut self, _context_hints: &[String], _await_context: bool) -> Result<()> {
         self.nemotron.reset();
         self.total_samples = 0;
+        self.trailing_silent_samples = 0;
+        self.needs_reset = false;
         Ok(())
     }
 
@@ -78,6 +87,19 @@ impl AsrBackend for NemotronStreamingBackend {
     fn push_audio(&mut self, samples_16k: &[f32]) {
         if samples_16k.is_empty() {
             return;
+        }
+        if self.needs_reset {
+            self.nemotron.reset();
+            self.total_samples = 0;
+            self.trailing_silent_samples = 0;
+            self.needs_reset = false;
+        }
+        let sum_sq: f32 = samples_16k.iter().map(|s| s * s).sum();
+        let rms = (sum_sq / samples_16k.len() as f32).sqrt();
+        if rms < 0.008 {
+            self.trailing_silent_samples += samples_16k.len();
+        } else {
+            self.trailing_silent_samples = 0;
         }
         self.total_samples += samples_16k.len();
         if let Err(e) = self.nemotron.transcribe_chunk(samples_16k) {
@@ -93,7 +115,7 @@ impl AsrBackend for NemotronStreamingBackend {
     fn finish_session(&mut self) -> Result<AsrOutput> {
         let t0 = Instant::now();
         if self.total_samples < 1600 {
-            self.nemotron.reset();
+            self.needs_reset = true;
             return Ok(AsrOutput {
                 text: String::new(),
                 finalize_ms: t0.elapsed().as_secs_f64() * 1000.0,
@@ -101,12 +123,16 @@ impl AsrBackend for NemotronStreamingBackend {
                 silent: true,
             });
         }
-        // Flush any remaining <560ms tail inside Nemotron's internal buffer with one silent chunk
-        let pad = vec![0.0f32; self.chunk_samples];
-        let _ = self.nemotron.transcribe_chunk(&pad);
+        // If >= one full chunk of silence was already encoded after the last spoken audio
+        // (beyond any unencoded remainder), every final word + lookahead is already decoded!
+        let unencoded = self.total_samples % self.chunk_samples;
+        let already_flushed = self.trailing_silent_samples >= self.chunk_samples + unencoded;
+        if !already_flushed {
+            let _ = self.nemotron.transcribe_chunk(&self.pad_zeros);
+        }
         let text = self.nemotron.get_transcript().trim().to_string();
         let finalize_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        self.nemotron.reset();
+        self.needs_reset = true;
 
         Ok(AsrOutput {
             silent: text.is_empty(),
@@ -119,6 +145,8 @@ impl AsrBackend for NemotronStreamingBackend {
     fn cancel_session(&mut self) {
         self.nemotron.reset();
         self.total_samples = 0;
+        self.trailing_silent_samples = 0;
+        self.needs_reset = false;
     }
 
     fn transcribe_batch(

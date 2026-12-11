@@ -8,7 +8,7 @@ An ultrafast, 100% local dictation tool for Mac.
 
 Rust, C++/Metal, and thin Objective-C. Zero Swift, zero Python, zero Electron, zero cloud.
 
-[![Download v0.1.0](https://img.shields.io/badge/download-v0.1.0%20arm64-f54e00?style=flat-square&logo=apple&logoColor=edecec)](https://github.com/kaimorales/cadent/releases/latest)
+[![Download v0.2.0](https://img.shields.io/badge/download-v0.2.0%20arm64-f54e00?style=flat-square&logo=apple&logoColor=edecec)](https://github.com/kaimorales/cadent/releases/latest)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-14120b?style=flat-square)](#quick-start)
 [![Stack](https://img.shields.io/badge/stack-Rust%20%2B%20C%2B%2B%2FMetal%20%2B%20ObjC-26251e?style=flat-square)](#how-cadent-improves-these-models)
 [![Offline](https://img.shields.io/badge/runtime-100%25%20local-34785c?style=flat-square)](#features)
@@ -38,8 +38,8 @@ CoreML streaming speech recognition runs on the Apple Neural Engine while `llama
 
 No Homebrew, Xcode, or Rust required. `Cadent.app` bundles `llama.cpp` and its Metal/CPU/BLAS backends directly.
 
-1. Download **[Cadent-v0.1.0-arm64.zip](https://github.com/kaimorales/cadent/releases/download/v0.1.0/Cadent-v0.1.0-arm64.zip)** from [Releases](https://github.com/kaimorales/cadent/releases/latest), unzip it, and move `Cadent.app` to `/Applications`.
-2. Because `v0.1.0` is ad-hoc signed (not Apple-notarized), clear the download quarantine flag once before first launch:
+1. Download **[Cadent-v0.2.0-arm64.zip](https://github.com/kaimorales/cadent/releases/download/v0.2.0/Cadent-v0.2.0-arm64.zip)** from [Releases](https://github.com/kaimorales/cadent/releases/latest), unzip it, and move `Cadent.app` to `/Applications`.
+2. Because `v0.2.0` is ad-hoc signed (not Apple-notarized), clear the download quarantine flag once before first launch:
 
 ```bash
 xattr -cr /Applications/Cadent.app
@@ -134,19 +134,24 @@ Measured on an **Apple M5 Pro (48 GB)** running macOS 27.2 and Homebrew `llama.c
 
 ## Features
 
-- **Flexible trigger keys and modes** — switch live from the menu bar between **Push to talk** (hold key to speak; double-tap to latch hands-free) and **Toggle** (mute/unmute style: press once to start, press again to stop). Pick any modifier, function key, or click **Record custom key…** to bind any shortcut or mouse button.
+- **Native Workbench desktop app** — open from the menu bar, Dock, or `cadent app` to inspect live dictation statistics (words, WPM, time saved vs. 45 WPM typing, p50/p95 latency, proportional ASR/LLM/Insert breakdown, 14-day activity chart, top apps), searchable dictation history (final text vs. raw speech transcript, app filter, copy, delete, JSON export), live custom dictionary & voice snippets editor, and engine/trigger settings. Shortcuts: `Cmd+1..4` switch tabs, `Cmd+F` focuses history search.
+- **Edit by voice (selected-text transform)** — highlight text in any app, hold your trigger key, and say an instruction (*"make this concise"*, *"turn this into bullet points"*, *"fix grammar"*, *"translate to Spanish"*) to rewrite the selection in place using the already-loaded local Metal LLM.
+- **Per-app adaptive profiles & code mode** — automatically adapts formatting to the active app: spoken symbol/code formatting in IDEs and terminals (*"engine dot rs"* → `engine.rs`, *"dash dash release"* → `--release`), casual tone in Slack/Messages/Discord, and formal prose in Mail/Docs.
+- **Screen-context hotword biasing & exact identifier matching** — reads visible identifiers from the focused window and biases both CoreML RNN-T decoding (non-blank BPE prefix trie) and post-ASR exact casing (`"core audio"` → `CoreAudio`, `"handle hot key"` → `handle_hotkey`) alongside custom dictionary entries.
+- **Live HUD streaming preview** — flat 4px warm-dark AppKit HUD with live RMS audio bars, elapsed time, and an optional quiet single-line streaming transcript strip while speaking.
+- **Flexible trigger keys and modes** — switch live between **Push to talk** (hold to speak; double-tap to latch hands-free) and **Toggle** (press to start, press again to stop). Bind any modifier, function key, custom shortcut, or side mouse button.
 - **Instant auto-paste and clipboard fallback** — replaces selected text or inserts at the caret in ~0.5–1.5 ms via direct `AXSelectedText` (native controls) or zero-sleep `Cmd+V` with background clipboard pre-snapshotting (browsers, Electron, terminals). If no text field is focused, the transcript copies automatically to your clipboard.
-- **Minimal native HUD** — flat 4px warm-dark AppKit HUD with live RMS audio bars, elapsed time, and directional transcribing state.
-- **16 GB Mac friendly** — automatic idle LLM unload frees unified memory after inactivity.
-- **Model-agnostic LLM + 1-click curated downloads** — drop any `llama.cpp`-compatible `.gguf` into `models/` and switch live from **Menu Bar → Models**, or download the curated recommended stack (`Nemotron 0.6B CoreML` + `Qwen2.5-1.5B-Q4_K_M`), lightweight `0.5B`, high-precision `Q8_0`, or `Nemotron ONNX` directly from the menu bar.
-- **Hot-reloadable `config.toml`** — copy [`config.example.toml`](config.example.toml) to `~/Library/Application Support/cadent/config.toml` (or `./config.toml`) and click **Menu Bar → Reload config** to change ASR engines (`nemotron-ane`, `nemotron`, `parakeet`, `parakeet-eou`, `apple`), GGUF models, writing style (`formal`, `casual`, `very_casual`), custom dictionary spellings, and voice snippets.
+- **16 GB Mac friendly & model-agnostic** — automatic idle LLM unload frees unified memory after inactivity. Drop any `llama.cpp`-compatible `.gguf` into `models/` and switch live, or 1-click download curated presets directly from the app.
 
 ---
 
 ## CLI and reproducible benchmarks
 
 ```bash
-cadent                              # Launch menu bar app + floating HUD
+cadent                              # Launch menu bar app (opens Workbench window via .app)
+cadent app                          # Launch daemon and open the Workbench window immediately
+cadent stats                        # Print local dictation stats (WPM, p50/p95, top apps)
+cadent history [query]              # Search recent dictation history from cadent.db
 cadent doctor                       # Check permissions, mic, ASR & LLM models
 cadent once clip.wav                # Transcribe + clean a single WAV file
 cadent bench paced 15 <model.gguf>  # 1x real-time paced key-up latency + phys_footprint

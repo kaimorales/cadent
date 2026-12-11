@@ -25,6 +25,7 @@ pub struct FFCoreMLNemotron {
 
 #[repr(C)]
 pub struct FFMenuCallbacks {
+    pub on_open_dashboard: Option<extern "C" fn(i32)>,
     pub on_toggle_listening: Option<extern "C" fn()>,
     pub on_toggle_llm: Option<extern "C" fn()>,
     pub on_open_accessibility: Option<extern "C" fn()>,
@@ -40,6 +41,25 @@ pub struct FFMenuCallbacks {
     pub on_edit_config: Option<extern "C" fn()>,
     pub on_reload_config: Option<extern "C" fn()>,
     pub on_quit: Option<extern "C" fn()>,
+}
+
+#[repr(C)]
+pub struct FFDashboardCallbacks {
+    pub on_refresh: Option<extern "C" fn(*const c_char, *const c_char)>,
+    pub on_copy_text: Option<extern "C" fn(*const c_char)>,
+    pub on_delete_entry: Option<extern "C" fn(i64)>,
+    pub on_clear_history: Option<extern "C" fn()>,
+    pub on_export_history: Option<extern "C" fn()>,
+    pub on_add_dict: Option<extern "C" fn(*const c_char, *const c_char)>,
+    pub on_remove_dict: Option<extern "C" fn(*const c_char)>,
+    pub on_add_snippet: Option<extern "C" fn(*const c_char, *const c_char)>,
+    pub on_remove_snippet: Option<extern "C" fn(*const c_char)>,
+    pub on_set_bool: Option<extern "C" fn(*const c_char, i32)>,
+    pub on_set_string: Option<extern "C" fn(*const c_char, *const c_char)>,
+    pub on_record_trigger: Option<extern "C" fn()>,
+    pub on_download_preset: Option<extern "C" fn(*const c_char)>,
+    pub on_open_models_dir: Option<extern "C" fn()>,
+    pub on_open_accessibility: Option<extern "C" fn()>,
 }
 
 #[repr(C)]
@@ -127,12 +147,18 @@ unsafe extern "C" {
     );
     pub fn ff_overlay_set_position(pos: i32);
     pub fn ff_overlay_push_level(rms: c_float);
+    pub fn ff_overlay_set_partial(utf8_or_null: *const c_char);
     pub fn ff_overlay_show_recording();
     pub fn ff_overlay_show_latched();
     pub fn ff_overlay_show_working();
     pub fn ff_overlay_show_toast(title: *const c_char, subtitle: *const c_char, seconds: c_double);
     pub fn ff_overlay_show_card(text: *const c_char);
     pub fn ff_overlay_hide();
+
+    // Native Workbench desktop app window
+    pub fn ff_dashboard_init(cbs: *const FFDashboardCallbacks);
+    pub fn ff_dashboard_show(tab: i32);
+    pub fn ff_dashboard_update_json(state_json: *const c_char);
 
     // In-process Apple Speech
     pub fn ff_speech_create(locale: *const c_char) -> *mut FFSpeechEngine;
@@ -199,6 +225,22 @@ unsafe extern "C" {
         spec_draft_max: i32,
         use_prior_coexec: i32,
     ) -> FFLlmResult;
+    pub fn ff_llm_rewrite_coexec_ex(
+        eng: *mut FFLlmEngine,
+        raw_text: *const c_char,
+        context_prefix: *const c_char,
+        max_tokens: i32,
+        use_kv_cache: i32,
+        spec_draft_max: i32,
+        use_prior_coexec: i32,
+        abort_flag: *const i32,
+    ) -> FFLlmResult;
+    pub fn ff_llm_transform_selection(
+        eng: *mut FFLlmEngine,
+        selected_text: *const c_char,
+        instruction: *const c_char,
+        max_tokens: i32,
+    ) -> FFLlmResult;
     pub fn ff_llm_rewrite_ablation(
         eng: *mut FFLlmEngine,
         raw_text: *const c_char,
@@ -218,6 +260,11 @@ unsafe extern "C" {
     pub fn ff_coreml_nemotron_create(model_dir: *const c_char) -> *mut FFCoreMLNemotron;
     pub fn ff_coreml_nemotron_destroy(eng: *mut FFCoreMLNemotron);
     pub fn ff_coreml_nemotron_reset(eng: *mut FFCoreMLNemotron);
+    pub fn ff_coreml_nemotron_set_context(
+        eng: *mut FFCoreMLNemotron,
+        hints: *const *const c_char,
+        hint_count: i32,
+    );
     pub fn ff_coreml_nemotron_push_pcm(
         eng: *mut FFCoreMLNemotron,
         samples: *const c_float,

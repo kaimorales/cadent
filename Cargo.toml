@@ -1,6 +1,6 @@
 [package]
 name = "cadent"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["Kai Morales"]
 license = "MIT"
@@ -21,6 +21,7 @@ regex = "1"
 ringbuf = "0.4"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

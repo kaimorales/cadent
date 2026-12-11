@@ -38,6 +38,7 @@ void ff_clipboard_free(FFClipboardSnapshot *snap);
 
 /* ---- Menu Bar ---- */
 typedef struct {
+    void (*on_open_dashboard)(int32_t tab); /* 0=overview, 1=history, 2=dictionary, 3=settings */
     void (*on_toggle_listening)(void);
     void (*on_toggle_llm)(void);
     void (*on_open_accessibility)(void);
@@ -81,12 +82,36 @@ void ff_overlay_init(void (*on_stop)(void),
                      void (*on_copy)(const char *text));
 void ff_overlay_set_position(int32_t pos);
 void ff_overlay_push_level(float rms);
+void ff_overlay_set_partial(const char *utf8_or_null);
 void ff_overlay_show_recording(void);
 void ff_overlay_show_latched(void);
 void ff_overlay_show_working(void);
 void ff_overlay_show_toast(const char *title, const char *subtitle, double seconds);
 void ff_overlay_show_card(const char *text);
 void ff_overlay_hide(void);
+
+/* ---- Native Workbench Desktop App Window (Stats, History, Dictionary, Engine) ---- */
+typedef struct {
+    void (*on_refresh)(const char *search_query, const char *app_filter);
+    void (*on_copy_text)(const char *text);
+    void (*on_delete_entry)(int64_t id);
+    void (*on_clear_history)(void);
+    void (*on_export_history)(void);
+    void (*on_add_dict)(const char *from_str, const char *to_str);
+    void (*on_remove_dict)(const char *from_str);
+    void (*on_add_snippet)(const char *trigger, const char *expansion);
+    void (*on_remove_snippet)(const char *trigger);
+    void (*on_set_bool)(const char *key, int32_t value);
+    void (*on_set_string)(const char *key, const char *value);
+    void (*on_record_trigger)(void);
+    void (*on_download_preset)(const char *preset_id);
+    void (*on_open_models_dir)(void);
+    void (*on_open_accessibility)(void);
+} FFDashboardCallbacks;
+
+void ff_dashboard_init(const FFDashboardCallbacks *cbs);
+void ff_dashboard_show(int32_t tab);
+void ff_dashboard_update_json(const char *state_json);
 
 /* ---- In-Process Apple On-Device Speech (SFSpeechRecognizer) ---- */
 typedef struct FFSpeechEngine FFSpeechEngine;
@@ -136,6 +161,9 @@ typedef struct FFCoreMLNemotron FFCoreMLNemotron;
 FFCoreMLNemotron *ff_coreml_nemotron_create(const char *model_dir);
 void ff_coreml_nemotron_destroy(FFCoreMLNemotron *eng);
 void ff_coreml_nemotron_reset(FFCoreMLNemotron *eng);
+void ff_coreml_nemotron_set_context(FFCoreMLNemotron *eng,
+                                    const char *const *hints,
+                                    int32_t hint_count);
 void ff_coreml_nemotron_push_pcm(FFCoreMLNemotron *eng, const float *samples, int32_t count);
 char *ff_coreml_nemotron_get_partial(FFCoreMLNemotron *eng);
 char *ff_coreml_nemotron_finish(FFCoreMLNemotron *eng, double *finalize_ms_out);

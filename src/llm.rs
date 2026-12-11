@@ -9,7 +9,8 @@ use crate::config::{Config, LlmConfig, resolve_model_path};
 use crate::ffi::{
     FFLlmEngine, FFLlmResult, ff_llm_create, ff_llm_destroy, ff_llm_is_recurrent_or_hybrid,
     ff_llm_model_params, ff_llm_model_size_bytes, ff_llm_pin_system_prompt, ff_llm_reset_prior,
-    ff_llm_result_free, ff_llm_rewrite_ablation, ff_llm_rewrite_coexec, to_cstring,
+    ff_llm_result_free, ff_llm_rewrite_ablation, ff_llm_rewrite_coexec_ex,
+    ff_llm_transform_selection, to_cstring,
 };
 use crate::pipeline::{FastPipeline, sanity_check, should_run_llm};
 use anyhow::{Context, Result};
@@ -18,7 +19,7 @@ use std::ffi::CStr;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicI32, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
@@ -29,7 +30,8 @@ Rules:
 1. Delete filler words (um, uh, er, like, you know, I mean, basically) and stutters.
 2. Resolve self-corrections and restarts ('wait no', 'actually', 'make that', 'let me start over'): delete the abandoned phrase and keep ONLY the final intended version.
 3. Fix capitalization, commas, periods, and question marks. If the input is a question, keep it as a question ending with '?' — NEVER answer it or reply to it.
-4. Keep every name, number, code identifier, and technical term intact. Never use em dashes (—).
+4. Repair obvious speech-to-text phonetic or homophone errors using surrounding context (e.g. 'need a B up' -> 'need to be up', 'their going' -> 'they're going'), without changing meaning or inventing facts.
+5. Keep every name, number, code identifier, and technical term intact. Never use em dashes (—).
 
 Examples:
 Input: um so like can we push the demo to Monday wait no Wednesday morning you know
@@ -233,16 +235,49 @@ impl LlmEngine {
         spec_draft_max: i32,
         use_prior_coexec: bool,
     ) -> Result<LlmRewriteMetrics> {
+        self.rewrite_coexec_ex(
+            raw_text,
+            "",
+            max_tokens,
+            use_kv_cache,
+            spec_draft_max,
+            use_prior_coexec,
+            None,
+        )
+    }
+
+    pub fn rewrite_coexec_ex(
+        &mut self,
+        raw_text: &str,
+        context_prefix: &str,
+        max_tokens: i32,
+        use_kv_cache: bool,
+        spec_draft_max: i32,
+        use_prior_coexec: bool,
+        abort_flag: Option<&AtomicI32>,
+    ) -> Result<LlmRewriteMetrics> {
         self.last_used = Instant::now();
         let craw = to_cstring(raw_text);
+        let cctx = to_cstring(context_prefix);
+        let ctx_ptr = if context_prefix.is_empty() {
+            std::ptr::null()
+        } else {
+            cctx.as_ptr()
+        };
+        let abort_ptr = match abort_flag {
+            Some(a) => a.as_ptr() as *const i32,
+            None => std::ptr::null(),
+        };
         let mut res: FFLlmResult = unsafe {
-            ff_llm_rewrite_coexec(
+            ff_llm_rewrite_coexec_ex(
                 self.ptr,
                 craw.as_ptr(),
+                ctx_ptr,
                 max_tokens,
                 if use_kv_cache { 1 } else { 0 },
                 spec_draft_max,
                 if use_prior_coexec { 1 } else { 0 },
+                abort_ptr,
             )
         };
         let ok = res.ok != 0;
@@ -279,6 +314,52 @@ impl LlmEngine {
         Ok(metrics)
     }
 
+    pub fn transform_selection(
+        &mut self,
+        selected_text: &str,
+        instruction: &str,
+        max_tokens: i32,
+    ) -> Result<LlmRewriteMetrics> {
+        self.last_used = Instant::now();
+        let csel = to_cstring(selected_text);
+        let cins = to_cstring(instruction);
+        let mut res: FFLlmResult = unsafe {
+            ff_llm_transform_selection(self.ptr, csel.as_ptr(), cins.as_ptr(), max_tokens)
+        };
+        let ok = res.ok != 0;
+        let text = if !res.text.is_null() {
+            unsafe { CStr::from_ptr(res.text) }
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            String::new()
+        };
+        let err = if !res.error.is_null() {
+            unsafe { CStr::from_ptr(res.error) }
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            String::new()
+        };
+        let metrics = LlmRewriteMetrics {
+            text,
+            prefill_ms: res.prefill_ms,
+            decode_ms: res.decode_ms,
+            total_ms: res.total_ms,
+            prompt_tokens: res.prompt_tokens,
+            cached_prefix_tokens: res.cached_prefix_tokens,
+            generated_tokens: res.generated_tokens,
+            draft_proposed: res.draft_proposed,
+            draft_accepted: res.draft_accepted,
+            forward_passes: res.forward_passes,
+        };
+        unsafe { ff_llm_result_free(&mut res) };
+        if !ok {
+            anyhow::bail!("llm transform failed: {err}");
+        }
+        Ok(metrics)
+    }
+
     /// Production rewrite with dynamic token budget & deterministic sanity guardrails.
     pub fn clean_dictation(
         &mut self,
@@ -288,20 +369,23 @@ impl LlmEngine {
         self.clean_dictation_coexec(raw_text, cfg, false)
     }
 
-    pub fn clean_dictation_coexec(
+    pub fn clean_dictation_coexec_ctx(
         &mut self,
         raw_text: &str,
+        context_prefix: &str,
         cfg: &LlmConfig,
         use_prior_coexec: bool,
     ) -> Result<Option<LlmRewriteMetrics>> {
         let words = raw_text.split_whitespace().count();
         let max_tokens = ((words as f64) * 1.8 + 24.0).clamp(32.0, 768.0) as i32;
-        let mut m = self.rewrite_coexec(
+        let mut m = self.rewrite_coexec_ex(
             raw_text,
+            context_prefix,
             max_tokens,
             cfg.kv_cache_pin,
             cfg.spec_draft_max,
             use_prior_coexec,
+            None,
         )?;
         match sanity_check(raw_text, &m.text, cfg) {
             Some(clean) => {
@@ -313,6 +397,15 @@ impl LlmEngine {
                 Ok(None)
             }
         }
+    }
+
+    pub fn clean_dictation_coexec(
+        &mut self,
+        raw_text: &str,
+        cfg: &LlmConfig,
+        use_prior_coexec: bool,
+    ) -> Result<Option<LlmRewriteMetrics>> {
+        self.clean_dictation_coexec_ctx(raw_text, "", cfg, use_prior_coexec)
     }
 
     pub fn idle_for(&self) -> Duration {
@@ -434,34 +527,59 @@ impl LlmManager {
         }
     }
 
-    pub fn clean(&mut self, raw_text: &str) -> Result<Option<LlmRewriteMetrics>> {
+    pub fn clean(&mut self, raw_text: &str, context_prefix: &str) -> Result<Option<LlmRewriteMetrics>> {
         let cfg = self.cfg.clone();
         let eng = self.ensure_loaded()?;
-        eng.clean_dictation_coexec(raw_text, &cfg, false)
+        eng.clean_dictation_coexec_ctx(raw_text, context_prefix, &cfg, false)
     }
 
-    pub fn clean_coexec(&mut self, raw_text: &str) -> Result<Option<LlmRewriteMetrics>> {
+    pub fn clean_coexec(
+        &mut self,
+        raw_text: &str,
+        context_prefix: &str,
+    ) -> Result<Option<LlmRewriteMetrics>> {
         let cfg = self.cfg.clone();
         let eng = self.ensure_loaded()?;
-        eng.clean_dictation_coexec(raw_text, &cfg, true)
+        eng.clean_dictation_coexec_ctx(raw_text, context_prefix, &cfg, true)
     }
 
     /// Speculative pre-generation while speaking: warms LCP Metal KV prefix + pre-cleaned
     /// output draft without noisy intermediate sanity_check logs (CleanSync enforces guardrails).
-    /// Returns Metal GPU wall time in milliseconds for duty-cycle telemetry.
-    pub fn pregen_coexec(&mut self, raw_text: &str) -> Result<f64> {
+    /// Checks `abort_flag` between forward passes so key-up CleanSync NEVER waits behind stale pregen!
+    pub fn pregen_coexec(
+        &mut self,
+        raw_text: &str,
+        context_prefix: &str,
+        abort_flag: &AtomicI32,
+    ) -> Result<f64> {
+        if abort_flag.load(Ordering::Relaxed) != 0 {
+            return Ok(0.0);
+        }
         let cfg = self.cfg.clone();
         let eng = self.ensure_loaded()?;
         let words = raw_text.split_whitespace().count();
         let max_tokens = ((words as f64) * 1.8 + 24.0).clamp(32.0, 768.0) as i32;
-        let m = eng.rewrite_coexec(
+        let m = eng.rewrite_coexec_ex(
             raw_text,
+            context_prefix,
             max_tokens,
             cfg.kv_cache_pin,
             cfg.spec_draft_max,
             true,
+            Some(abort_flag),
         )?;
         Ok(m.total_ms)
+    }
+
+    pub fn transform_selection(
+        &mut self,
+        selected_text: &str,
+        instruction: &str,
+    ) -> Result<LlmRewriteMetrics> {
+        let eng = self.ensure_loaded()?;
+        let words = selected_text.split_whitespace().count();
+        let max_tokens = ((words as f64) * 2.2 + 64.0).clamp(64.0, 768.0) as i32;
+        eng.transform_selection(selected_text, instruction, max_tokens)
     }
 
     pub fn reset_prior(&mut self) {
@@ -524,17 +642,25 @@ enum PipeJob {
         session_id: u64,
         seq: usize,
         prepared: String,
+        context_prefix: String,
     },
     /// Intra-sentence Cross-Modal Co-Execution: pre-populates Metal KV prefix + pre-generates
     /// cleaned output draft on the idle GPU while the user is still speaking!
     SpecPreGen {
         session_id: u64,
         prepared: String,
+        context_prefix: String,
     },
     CleanSync {
         prepared: String,
+        context_prefix: String,
         use_coexec: bool,
         reply: Sender<Result<Option<LlmRewriteMetrics>>>,
+    },
+    TransformSelection {
+        selected_text: String,
+        instruction: String,
+        reply: Sender<Result<LlmRewriteMetrics>>,
     },
     ResetPrior,
     SyncBarrier {
@@ -567,6 +693,7 @@ pub struct StreamingLlmPipeline {
     next_seq: usize,
     pending_bg: usize,
     dispatched_prefix: String,
+    session_context_prefix: String,
     last_spec_tail_words: usize,
     last_spec_tail: String,
     last_seen_tail: String,
@@ -576,6 +703,7 @@ pub struct StreamingLlmPipeline {
     spec_pause_trigger: bool,
     bg_gpu_us: Arc<AtomicU64>,
     bg_gpu_calls: Arc<AtomicU64>,
+    abort_pregen: Arc<AtomicI32>,
 }
 
 impl StreamingLlmPipeline {
@@ -586,24 +714,32 @@ impl StreamingLlmPipeline {
         let llm_cfg = cfg.llm.clone();
         let bg_gpu_us = Arc::new(AtomicU64::new(0));
         let bg_gpu_calls = Arc::new(AtomicU64::new(0));
+        let abort_pregen = Arc::new(AtomicI32::new(0));
         let bg_us_w = Arc::clone(&bg_gpu_us);
         let bg_calls_w = Arc::clone(&bg_gpu_calls);
+        let abort_w = Arc::clone(&abort_pregen);
 
         let worker = std::thread::Builder::new()
             .name("ff-llm-pipe".into())
             .spawn(move || {
                 let mut mgr = LlmManager::new(&init_cfg);
-                while let Ok(job) = rx.recv() {
+                let run_non_pregen = |mgr: &mut LlmManager,
+                                      job: PipeJob,
+                                      done_tx: &Sender<PipeDone>,
+                                      bg_us_w: &Arc<AtomicU64>,
+                                      bg_calls_w: &Arc<AtomicU64>,
+                                      abort_w: &Arc<AtomicI32>|
+                 -> bool {
                     match job {
                         PipeJob::CleanBg {
                             session_id,
                             seq,
                             prepared,
+                            context_prefix,
                         } => {
                             let t_bg = Instant::now();
-                            let res = mgr.clean(&prepared);
-                            let elapsed_us = t_bg.elapsed().as_micros() as u64;
-                            bg_us_w.fetch_add(elapsed_us, Ordering::Relaxed);
+                            let res = mgr.clean(&prepared, &context_prefix);
+                            bg_us_w.fetch_add(t_bg.elapsed().as_micros() as u64, Ordering::Relaxed);
                             bg_calls_w.fetch_add(1, Ordering::Relaxed);
                             let (cleaned, llm_ms, used_llm) = match res {
                                 Ok(Some(m)) => (m.text, m.total_ms, true),
@@ -621,99 +757,31 @@ impl StreamingLlmPipeline {
                                 used_llm,
                             });
                         }
-                        PipeJob::SpecPreGen {
-                            mut session_id,
-                            mut prepared,
-                        } => {
-                            // Coalesce stale speculative partials: if newer SpecPreGen arrived,
-                            // skip straight to the freshest partial!
-                            let mut next_other: Option<PipeJob> = None;
-                            while let Ok(peek) = rx.try_recv() {
-                                match peek {
-                                    PipeJob::SpecPreGen {
-                                        session_id: s2,
-                                        prepared: p2,
-                                    } => {
-                                        session_id = s2;
-                                        prepared = p2;
-                                    }
-                                    other => {
-                                        next_other = Some(other);
-                                        break;
-                                    }
-                                }
-                            }
-                            let _ = session_id;
-                            if let Ok(ms) = mgr.pregen_coexec(&prepared) {
-                                bg_us_w.fetch_add((ms * 1000.0) as u64, Ordering::Relaxed);
-                                bg_calls_w.fetch_add(1, Ordering::Relaxed);
-                            }
-                            if let Some(other) = next_other {
-                                match other {
-                                    PipeJob::CleanSync {
-                                        prepared: p,
-                                        use_coexec,
-                                        reply,
-                                    } => {
-                                        let r = if use_coexec {
-                                            mgr.clean_coexec(&p)
-                                        } else {
-                                            mgr.clean(&p)
-                                        };
-                                        let _ = reply.send(r);
-                                    }
-                                    PipeJob::ResetPrior => mgr.reset_prior(),
-                                    PipeJob::SyncBarrier { reply } => {
-                                        let _ = reply.send(());
-                                    }
-                                    PipeJob::Shutdown => break,
-                                    PipeJob::CleanBg {
-                                        session_id: bs,
-                                        seq,
-                                        prepared: bp,
-                                    } => {
-                                        let t_bg = Instant::now();
-                                        let res = mgr.clean(&bp);
-                                        bg_us_w.fetch_add(
-                                            t_bg.elapsed().as_micros() as u64,
-                                            Ordering::Relaxed,
-                                        );
-                                        bg_calls_w.fetch_add(1, Ordering::Relaxed);
-                                        let (cleaned, llm_ms, used_llm) = match res {
-                                            Ok(Some(m)) => (m.text, m.total_ms, true),
-                                            Ok(None) => (bp, 0.0, false),
-                                            Err(_) => (bp, 0.0, false),
-                                        };
-                                        let _ = done_tx.send(PipeDone {
-                                            session_id: bs,
-                                            seq,
-                                            cleaned,
-                                            llm_ms,
-                                            used_llm,
-                                        });
-                                    }
-                                    PipeJob::EnsureLoaded { reply } => {
-                                        let _ = reply.send(mgr.ensure_loaded().map(|_| ()));
-                                    }
-                                    PipeJob::UpdateConfig(nc) => mgr.update_config(&nc),
-                                    PipeJob::MaybeUnloadIdle => mgr.maybe_unload_idle(),
-                                    PipeJob::SpecPreGen { .. } => {}
-                                }
-                            }
-                        }
                         PipeJob::CleanSync {
                             prepared,
+                            context_prefix,
                             use_coexec,
                             reply,
                         } => {
+                            abort_w.store(0, Ordering::Relaxed);
                             let r = if use_coexec {
-                                mgr.clean_coexec(&prepared)
+                                mgr.clean_coexec(&prepared, &context_prefix)
                             } else {
-                                mgr.clean(&prepared)
+                                mgr.clean(&prepared, &context_prefix)
                             };
                             let _ = reply.send(r);
                         }
+                        PipeJob::TransformSelection {
+                            selected_text,
+                            instruction,
+                            reply,
+                        } => {
+                            abort_w.store(0, Ordering::Relaxed);
+                            let r = mgr.transform_selection(&selected_text, &instruction);
+                            let _ = reply.send(r);
+                        }
                         PipeJob::ResetPrior => {
+                            abort_w.store(0, Ordering::Relaxed);
                             mgr.reset_prior();
                         }
                         PipeJob::SyncBarrier { reply } => {
@@ -728,7 +796,68 @@ impl StreamingLlmPipeline {
                         PipeJob::MaybeUnloadIdle => {
                             mgr.maybe_unload_idle();
                         }
-                        PipeJob::Shutdown => break,
+                        PipeJob::Shutdown => return false,
+                        PipeJob::SpecPreGen { .. } => {}
+                    }
+                    true
+                };
+
+                while let Ok(job) = rx.recv() {
+                    match job {
+                        PipeJob::SpecPreGen {
+                            mut session_id,
+                            mut prepared,
+                            mut context_prefix,
+                        } => {
+                            // Coalesce stale speculative partials: if newer SpecPreGen arrived,
+                            // skip straight to the freshest partial! If CleanSync is already waiting,
+                            // drop the stale SpecPreGen immediately!
+                            let mut next_other: Option<PipeJob> = None;
+                            while let Ok(peek) = rx.try_recv() {
+                                match peek {
+                                    PipeJob::SpecPreGen {
+                                        session_id: s2,
+                                        prepared: p2,
+                                        context_prefix: c2,
+                                    } => {
+                                        session_id = s2;
+                                        prepared = p2;
+                                        context_prefix = c2;
+                                    }
+                                    other => {
+                                        next_other = Some(other);
+                                        break;
+                                    }
+                                }
+                            }
+                            let _ = session_id;
+                            let preempted = matches!(
+                                next_other,
+                                Some(PipeJob::CleanSync { .. })
+                                    | Some(PipeJob::TransformSelection { .. })
+                                    | Some(PipeJob::Shutdown)
+                                    | Some(PipeJob::ResetPrior)
+                            ) || abort_w.load(Ordering::Relaxed) != 0;
+
+                            if !preempted {
+                                if let Ok(ms) = mgr.pregen_coexec(&prepared, &context_prefix, &abort_w) {
+                                    if ms > 0.0 {
+                                        bg_us_w.fetch_add((ms * 1000.0) as u64, Ordering::Relaxed);
+                                        bg_calls_w.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                }
+                            }
+                            if let Some(other) = next_other {
+                                if !run_non_pregen(&mut mgr, other, &done_tx, &bg_us_w, &bg_calls_w, &abort_w) {
+                                    break;
+                                }
+                            }
+                        }
+                        other => {
+                            if !run_non_pregen(&mut mgr, other, &done_tx, &bg_us_w, &bg_calls_w, &abort_w) {
+                                break;
+                            }
+                        }
                     }
                 }
             })
@@ -743,6 +872,7 @@ impl StreamingLlmPipeline {
             next_seq: 0,
             pending_bg: 0,
             dispatched_prefix: String::new(),
+            session_context_prefix: String::new(),
             last_spec_tail_words: 0,
             last_spec_tail: String::new(),
             last_seen_tail: String::new(),
@@ -752,6 +882,7 @@ impl StreamingLlmPipeline {
             spec_pause_trigger: true,
             bg_gpu_us,
             bg_gpu_calls,
+            abort_pregen,
         }
     }
 
@@ -802,11 +933,16 @@ impl StreamingLlmPipeline {
         }
     }
 
+    pub fn set_session_context(&mut self, context_prefix: String) {
+        self.session_context_prefix = context_prefix;
+    }
+
     pub fn start_session(&mut self) {
         self.session_id += 1;
         self.next_seq = 0;
         self.pending_bg = 0;
         self.dispatched_prefix.clear();
+        self.session_context_prefix.clear();
         self.last_spec_tail_words = 0;
         self.last_spec_tail.clear();
         self.last_seen_tail.clear();
@@ -814,6 +950,7 @@ impl StreamingLlmPipeline {
         self.completed_bg.clear();
         self.bg_gpu_us.store(0, Ordering::Relaxed);
         self.bg_gpu_calls.store(0, Ordering::Relaxed);
+        self.abort_pregen.store(0, Ordering::Relaxed);
         self.drain_stale();
         let _ = self.tx.send(PipeJob::ResetPrior);
     }
@@ -823,6 +960,7 @@ impl StreamingLlmPipeline {
         self.next_seq = 0;
         self.pending_bg = 0;
         self.dispatched_prefix.clear();
+        self.session_context_prefix.clear();
         self.last_spec_tail_words = 0;
         self.last_spec_tail.clear();
         self.last_seen_tail.clear();
@@ -830,6 +968,7 @@ impl StreamingLlmPipeline {
         self.completed_bg.clear();
         self.bg_gpu_us.store(0, Ordering::Relaxed);
         self.bg_gpu_calls.store(0, Ordering::Relaxed);
+        self.abort_pregen.store(1, Ordering::Relaxed);
         self.drain_stale();
         let _ = self.tx.send(PipeJob::ResetPrior);
     }
@@ -869,6 +1008,7 @@ impl StreamingLlmPipeline {
                     session_id: self.session_id,
                     seq,
                     prepared,
+                    context_prefix: self.session_context_prefix.clone(),
                 });
             } else {
                 self.completed_bg.push((seq, prepared, false));
@@ -891,7 +1031,10 @@ impl StreamingLlmPipeline {
             self.spec_cadence_words > 0 && wc >= self.last_spec_tail_words + self.spec_cadence_words;
         let paused_with_delta =
             self.spec_pause_trigger && self.stable_polls >= 1 && live_tail != self.last_spec_tail;
-        if wc >= self.cfg.min_words.max(5) && (grew_enough || paused_with_delta) {
+        let punct_boundary = self.spec_pause_trigger
+            && live_tail != self.last_spec_tail
+            && live_tail.ends_with(['.', '?', '!']);
+        if wc >= self.cfg.min_words.max(5) && (grew_enough || paused_with_delta || punct_boundary) {
             let prep_tail = pipeline.prepare(live_tail, known);
             if !prep_tail.is_empty() && should_run_llm(&prep_tail, &self.cfg) {
                 self.last_spec_tail_words = wc;
@@ -899,6 +1042,7 @@ impl StreamingLlmPipeline {
                 let _ = self.tx.send(PipeJob::SpecPreGen {
                     session_id: self.session_id,
                     prepared: prep_tail,
+                    context_prefix: self.session_context_prefix.clone(),
                 });
             }
         }
@@ -925,13 +1069,32 @@ impl StreamingLlmPipeline {
     }
 
     fn clean_sync(&self, prepared: &str, use_coexec: bool) -> Result<Option<LlmRewriteMetrics>> {
+        // Immediately preempt any stale in-flight SpecPreGen so key-up never stalls behind it!
+        self.abort_pregen.store(1, Ordering::Relaxed);
         let (tx, rx) = bounded(1);
         let _ = self.tx.send(PipeJob::CleanSync {
             prepared: prepared.to_string(),
+            context_prefix: self.session_context_prefix.clone(),
             use_coexec,
             reply: tx,
         });
         rx.recv().unwrap_or(Ok(None))
+    }
+
+    pub fn transform_selection(
+        &self,
+        selected_text: &str,
+        instruction: &str,
+    ) -> Result<LlmRewriteMetrics> {
+        self.abort_pregen.store(1, Ordering::Relaxed);
+        let (tx, rx) = bounded(1);
+        let _ = self.tx.send(PipeJob::TransformSelection {
+            selected_text: selected_text.to_string(),
+            instruction: instruction.to_string(),
+            reply: tx,
+        });
+        rx.recv()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("llm worker stopped")))
     }
 
     /// Finalize cleaning at key-up. Reuses already-cleaned background sentences when the
