@@ -68,6 +68,12 @@ impl Resampler {
         }
     }
 
+    pub fn reset(&mut self) {
+        self.frac = 0.0;
+        self.prev = 0.0;
+        self.rem.clear();
+    }
+
     pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
         if input.is_empty() {
             return;
@@ -124,6 +130,7 @@ pub struct AudioCapture {
     resampler: Option<Resampler>,
     hw_rate: u32,
     active_flag: Arc<AtomicBool>,
+    preroll_enabled: Arc<AtomicBool>,
     recording: bool,
     preroll: VecDeque<f32>,
     preroll_max: usize,
@@ -142,6 +149,7 @@ impl AudioCapture {
             resampler: None,
             hw_rate: TARGET_SAMPLE_RATE,
             active_flag: Arc::new(AtomicBool::new(false)),
+            preroll_enabled: Arc::new(AtomicBool::new(preroll_max > 0)),
             recording: false,
             preroll: VecDeque::with_capacity(preroll_max + 2048),
             preroll_max,
@@ -155,13 +163,25 @@ impl AudioCapture {
         let device_changed = self.cfg.device_name != cfg.device_name;
         self.cfg = cfg;
         self.preroll_max = (TARGET_SAMPLE_RATE as usize * self.cfg.preroll_ms as usize) / 1000;
-        if device_changed {
+        self.preroll_enabled
+            .store(self.preroll_max > 0, Ordering::Release);
+        if self.preroll_max == 0 {
+            self.preroll.clear();
+            if !self.recording {
+                self.discard_pending_raw();
+            }
+        } else {
+            while self.preroll.len() > self.preroll_max {
+                self.preroll.pop_front();
+            }
+        }
+        if device_changed || (!self.recording && self.cfg.keep_warm_seconds <= 0.0) {
             self.close_stream();
         }
     }
 
     fn ensure_stream(&mut self) -> Result<()> {
-        if self.stream.is_some() {
+        if self.cons.is_some() {
             return Ok(());
         }
         let t0 = Instant::now();
@@ -178,20 +198,30 @@ impl AudioCapture {
         let rb = HeapRb::<f32>::new((hw_rate as usize) * 2);
         let (mut prod, cons) = rb.split();
         let active_flag = Arc::clone(&self.active_flag);
+        let preroll_enabled = Arc::clone(&self.preroll_enabled);
 
         let err_fn = |err| warn!("CoreAudio stream error: {err}");
 
         let stream = match sample_format {
             cpal::SampleFormat::F32 => dev.build_input_stream(
                 &config,
-                move |data: &[f32], _| push_mono_f32(data, channels, &mut prod, &active_flag),
+                move |data: &[f32], _| {
+                    push_mono_f32(data, channels, &mut prod, &active_flag, &preroll_enabled)
+                },
                 err_fn,
                 None,
             )?,
             cpal::SampleFormat::I16 => dev.build_input_stream(
                 &config,
                 move |data: &[i16], _| {
-                    push_mono_mapped(data, channels, |s| (s as f32) / 32768.0, &mut prod, &active_flag)
+                    push_mono_mapped(
+                        data,
+                        channels,
+                        |s| (s as f32) / 32768.0,
+                        &mut prod,
+                        &active_flag,
+                        &preroll_enabled,
+                    )
                 },
                 err_fn,
                 None,
@@ -205,6 +235,7 @@ impl AudioCapture {
                         |s| ((s as f32) / 32768.0) - 1.0,
                         &mut prod,
                         &active_flag,
+                        &preroll_enabled,
                     )
                 },
                 err_fn,
@@ -229,19 +260,39 @@ impl AudioCapture {
     }
 
     /// Start capturing; returns any warm pre-roll samples immediately (0ms open when warm!).
+    /// When `preroll_ms == 0`, strictly discards any buffered pre-press audio so capture begins
+    /// at the moment of the button press.
     pub fn start_recording(&mut self) -> Result<Vec<f32>> {
-        let was_warm = self.stream.is_some();
+        let was_warm = self.cons.is_some();
         self.ensure_stream()?;
+        if self.preroll_max == 0 {
+            self.preroll.clear();
+            self.discard_pending_raw();
+            self.recording = true;
+            self.active_flag.store(true, Ordering::Release);
+            return Ok(Vec::new());
+        }
         if was_warm {
-            // Drain latest warm audio into preroll before switching to recording
+            // Drain ALL queued warm audio into preroll before switching to recording
+            // so no stale pre-press samples remain in the ring buffer.
             self.drain_into_preroll();
         } else {
             self.preroll.clear();
+            self.discard_pending_raw();
         }
         self.recording = true;
-        self.active_flag.store(true, Ordering::Relaxed);
+        self.active_flag.store(true, Ordering::Release);
         let initial: Vec<f32> = self.preroll.drain(..).collect();
         Ok(initial)
+    }
+
+    /// Keep warm pre-roll ring buffer drained while idle (called on fast tick so the SPSC
+    /// ring buffer never fills up with stale audio between presses).
+    pub fn poll_idle(&mut self) {
+        if self.recording || self.cons.is_none() || self.preroll_max == 0 {
+            return;
+        }
+        self.drain_into_preroll();
     }
 
     /// Drain newly captured 16kHz f32 samples into `out`. Non-blocking.
@@ -249,7 +300,7 @@ impl AudioCapture {
         self.drain_raw_to_16k();
         if self.recording {
             out.extend_from_slice(&self.scratch_16k);
-        } else if self.stream.is_some() {
+        } else if self.cons.is_some() && self.preroll_max > 0 {
             for &s in &self.scratch_16k {
                 self.preroll.push_back(s);
             }
@@ -262,6 +313,11 @@ impl AudioCapture {
 
     fn drain_into_preroll(&mut self) {
         self.drain_raw_to_16k();
+        if self.preroll_max == 0 {
+            self.preroll.clear();
+            self.scratch_16k.clear();
+            return;
+        }
         for &s in &self.scratch_16k {
             self.preroll.push_back(s);
         }
@@ -271,39 +327,62 @@ impl AudioCapture {
         self.scratch_16k.clear();
     }
 
+    fn discard_pending_raw(&mut self) {
+        if let Some(cons) = self.cons.as_mut() {
+            cons.clear();
+        }
+        if let Some(rs) = self.resampler.as_mut() {
+            rs.reset();
+        }
+    }
+
     fn drain_raw_to_16k(&mut self) {
         self.scratch_hw.clear();
         self.scratch_16k.clear();
-        if let Some(cons) = self.cons.as_mut() {
-            let avail = cons.occupied_len();
-            if avail == 0 {
-                return;
-            }
-            let take = avail.min(16_384);
+        let Some(cons) = self.cons.as_mut() else {
+            return;
+        };
+        // Snapshot occupied length at entry so we drain the entire backlog in bounded chunks
+        // without risking an infinite loop against the live RT producer.
+        let mut remaining = cons.occupied_len();
+        while remaining > 0 {
+            let take = remaining.min(16_384);
             self.scratch_hw.resize(take, 0.0);
             let n = cons.pop_slice(&mut self.scratch_hw);
+            if n == 0 {
+                break;
+            }
             self.scratch_hw.truncate(n);
             if let Some(rs) = self.resampler.as_mut() {
                 rs.process(&self.scratch_hw, &mut self.scratch_16k);
             }
+            remaining = remaining.saturating_sub(n);
         }
     }
 
     /// Stop recording WITHOUT closing CoreAudio (instant 0ms return; stays warm for `keep_warm_seconds`).
     pub fn stop_recording(&mut self, final_chunk: &mut Vec<f32>) {
+        self.active_flag.store(false, Ordering::Release);
         self.poll_samples(final_chunk);
         self.recording = false;
-        self.active_flag.store(false, Ordering::Relaxed);
+        self.preroll.clear();
         self.last_stop_at = Some(Instant::now());
+        if self.cfg.keep_warm_seconds <= 0.0 {
+            self.close_stream();
+        }
     }
 
     /// Close stream if idle past `keep_warm_seconds` so the orange macOS mic dot turns off.
     pub fn maybe_close_idle(&mut self) {
-        if self.recording || self.stream.is_none() {
+        if self.recording || self.cons.is_none() {
             return;
         }
-        // Keep draining preroll so ring buffer stays fresh while warm
-        self.drain_into_preroll();
+        if self.preroll_max > 0 {
+            // Keep draining preroll so ring buffer stays fresh while warm
+            self.drain_into_preroll();
+        } else {
+            self.discard_pending_raw();
+        }
         if let Some(stopped) = self.last_stop_at {
             if stopped.elapsed() >= Duration::from_secs_f64(self.cfg.keep_warm_seconds.max(0.0)) {
                 debug!("closing warm mic stream after idle timeout");
@@ -314,7 +393,7 @@ impl AudioCapture {
 
     pub fn close_stream(&mut self) {
         self.recording = false;
-        self.active_flag.store(false, Ordering::Relaxed);
+        self.active_flag.store(false, Ordering::Release);
         self.stream = None;
         self.cons = None;
         self.resampler = None;
@@ -329,25 +408,34 @@ fn push_mono_f32(
     channels: usize,
     prod: &mut HeapProd<f32>,
     active: &AtomicBool,
+    preroll_enabled: &AtomicBool,
 ) {
+    let is_active = active.load(Ordering::Acquire);
+    if !is_active && !preroll_enabled.load(Ordering::Acquire) {
+        return;
+    }
     let mut sum_sq = 0.0f32;
     let mut n = 0usize;
     if channels == 1 {
         let _ = prod.push_slice(data);
-        for &s in data {
-            sum_sq += s * s;
+        if is_active {
+            for &s in data {
+                sum_sq += s * s;
+            }
+            n = data.len();
         }
-        n = data.len();
     } else {
         let inv = 1.0f32 / (channels as f32);
         for frame in data.chunks_exact(channels) {
             let m: f32 = frame.iter().sum::<f32>() * inv;
             let _ = prod.try_push(m);
-            sum_sq += m * m;
-            n += 1;
+            if is_active {
+                sum_sq += m * m;
+                n += 1;
+            }
         }
     }
-    if n > 0 && active.load(Ordering::Relaxed) {
+    if n > 0 && is_active {
         let rms = (sum_sq / (n as f32)).sqrt();
         unsafe { ff_overlay_push_level((rms * 7.5).min(1.0)) };
     }
@@ -360,7 +448,12 @@ fn push_mono_mapped<T: Copy>(
     to_f32: impl Fn(T) -> f32,
     prod: &mut HeapProd<f32>,
     active: &AtomicBool,
+    preroll_enabled: &AtomicBool,
 ) {
+    let is_active = active.load(Ordering::Acquire);
+    if !is_active && !preroll_enabled.load(Ordering::Acquire) {
+        return;
+    }
     let mut sum_sq = 0.0f32;
     let mut n = 0usize;
     let inv = 1.0f32 / (channels as f32);
@@ -371,10 +464,12 @@ fn push_mono_mapped<T: Copy>(
         }
         let m = sum * inv;
         let _ = prod.try_push(m);
-        sum_sq += m * m;
-        n += 1;
+        if is_active {
+            sum_sq += m * m;
+            n += 1;
+        }
     }
-    if n > 0 && active.load(Ordering::Relaxed) {
+    if n > 0 && is_active {
         let rms = (sum_sq / (n as f32)).sqrt();
         unsafe { ff_overlay_push_level((rms * 7.5).min(1.0)) };
     }
@@ -469,5 +564,127 @@ impl ClauseVad {
             }
         }
         boundary
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_test_capture(
+        preroll_ms: u32,
+        hw_rate: u32,
+    ) -> (AudioCapture, HeapProd<f32>, Arc<AtomicBool>, Arc<AtomicBool>) {
+        let cfg = AudioConfig {
+            preroll_ms,
+            keep_warm_seconds: 30.0,
+            ..AudioConfig::default()
+        };
+        let mut cap = AudioCapture::new(cfg);
+        let rb = HeapRb::<f32>::new((hw_rate as usize) * 2);
+        let (prod, cons) = rb.split();
+        cap.cons = Some(cons);
+        cap.hw_rate = hw_rate;
+        cap.resampler = Some(Resampler::new(hw_rate, TARGET_SAMPLE_RATE));
+        let active = Arc::clone(&cap.active_flag);
+        let preroll_en = Arc::clone(&cap.preroll_enabled);
+        (cap, prod, active, preroll_en)
+    }
+
+    #[test]
+    fn zero_preroll_never_captures_or_leaks_idle_audio() {
+        let (mut cap, mut prod, active, preroll_en) = make_test_capture(0, 48_000);
+
+        // Simulate 1.8s of room speech arriving via CoreAudio callback while NOT holding button
+        let idle_audio = vec![0.5f32; 86_400];
+        push_mono_f32(&idle_audio, 1, &mut prod, &active, &preroll_en);
+        assert_eq!(cap.cons.as_ref().unwrap().occupied_len(), 0);
+
+        // Even if straggler samples somehow sat in the ring buffer (e.g. mid-callback race at stop),
+        // start_recording() must discard them completely.
+        let _ = prod.push_slice(&vec![0.25f32; 48_000]);
+
+        let initial = cap.start_recording().unwrap();
+        assert!(initial.is_empty(), "preroll_ms=0 must return zero pre-button samples");
+
+        let mut polled = Vec::new();
+        cap.poll_samples(&mut polled);
+        assert!(polled.is_empty(), "no stale pre-button audio may remain in ring buffer");
+
+        // Now push post-press audio and confirm it is captured cleanly
+        let post_press = vec![0.75f32; 3_000]; // 1,000 samples @ 16kHz
+        push_mono_f32(&post_press, 1, &mut prod, &active, &preroll_en);
+        cap.poll_samples(&mut polled);
+        assert_eq!(polled.len(), 1_000);
+        assert!(polled.iter().all(|&s| (s - 0.75).abs() < 1e-5));
+    }
+
+    #[test]
+    fn nonzero_preroll_drains_entire_backlog_without_leaking_extra_prepress_audio() {
+        let (mut cap, mut prod, active, preroll_en) = make_test_capture(300, 48_000);
+
+        // Push 1.8s (86,400 @ 48kHz -> 28,800 @ 16kHz) of distinguishable audio while idle
+        // WITHOUT calling poll_idle() — previously this left 70,016 samples (~1.46s) in cons!
+        let mut idle_hw = Vec::with_capacity(86_400);
+        for i in 0..28_800usize {
+            let val = (i as f32) / 28_800.0;
+            idle_hw.extend_from_slice(&[val, val, val]);
+        }
+        push_mono_f32(&idle_hw, 1, &mut prod, &active, &preroll_en);
+
+        let initial = cap.start_recording().unwrap();
+        // Strictly capped to 300ms @ 16kHz = 4,800 samples, containing ONLY the tail [24000..28800]
+        assert_eq!(initial.len(), 4_800);
+        assert!((initial[0] - (24_000.0 / 28_800.0)).abs() < 1e-4);
+        assert!((initial[4_799] - (28_799.0 / 28_800.0)).abs() < 1e-4);
+
+        // Immediately polling after start_recording must yield 0 samples (zero stale backlog!)
+        let mut polled = Vec::new();
+        cap.poll_samples(&mut polled);
+        assert!(polled.is_empty(), "stale pre-press audio leaked into post-press poll");
+
+        // Post-press audio arrives cleanly
+        let post_press = vec![0.9f32; 3_000];
+        push_mono_f32(&post_press, 1, &mut prod, &active, &preroll_en);
+        cap.poll_samples(&mut polled);
+        assert_eq!(polled.len(), 1_000);
+        assert!(polled.iter().all(|&s| (s - 0.9).abs() < 1e-5));
+    }
+
+    #[test]
+    fn poll_idle_keeps_warm_preroll_fresh_past_ringbuf_capacity() {
+        let (mut cap, mut prod, active, preroll_en) = make_test_capture(300, 48_000);
+
+        // Simulate 5 seconds of idle audio in 15ms ticks (720 samples @ 48kHz per tick),
+        // well beyond the 2-second ring buffer capacity.
+        let ticks = 334; // ~5.01s
+        for t in 0..ticks {
+            let marker = t as f32;
+            let chunk = vec![marker; 720]; // 240 samples @ 16kHz
+            push_mono_f32(&chunk, 1, &mut prod, &active, &preroll_en);
+            cap.poll_idle();
+        }
+
+        let initial = cap.start_recording().unwrap();
+        assert_eq!(initial.len(), 4_800);
+        // 4,800 / 240 = last 20 ticks: [ticks - 20 .. ticks - 1] = [314 .. 333]
+        assert!((initial[0] - 314.0).abs() < 1e-4);
+        assert!((initial[4_799] - 333.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn stop_recording_drains_large_backlog_and_clears_preroll() {
+        let (mut cap, mut prod, active, preroll_en) = make_test_capture(300, 48_000);
+        let _ = cap.start_recording().unwrap();
+
+        // Push 1.0s (48,000 samples > 16,384) while recording
+        let rec_audio = vec![0.42f32; 48_000];
+        push_mono_f32(&rec_audio, 1, &mut prod, &active, &preroll_en);
+
+        let mut final_chunk = Vec::new();
+        cap.stop_recording(&mut final_chunk);
+        assert_eq!(final_chunk.len(), 16_000);
+        assert_eq!(cap.cons.as_ref().unwrap().occupied_len(), 0);
+        assert!(cap.preroll.is_empty());
     }
 }

@@ -178,7 +178,7 @@ impl Default for AudioConfig {
             sample_rate: 16_000,
             max_seconds: 300,
             keep_warm_seconds: 30.0,
-            preroll_ms: 300,
+            preroll_ms: 0,
         }
     }
 }

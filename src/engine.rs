@@ -1127,6 +1127,9 @@ impl EngineActor {
 
     fn on_fast_tick(&mut self) {
         if self.state != RunState::Recording && self.state != RunState::Latched {
+            if self.state == RunState::Idle {
+                self.audio.poll_idle();
+            }
             return;
         }
         // Apply screen context the instant the async AX read finishes
