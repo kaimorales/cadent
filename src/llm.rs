@@ -933,6 +933,7 @@ impl StreamingLlmPipeline {
         }
     }
 
+    #[allow(dead_code)]
     pub fn set_session_context(&mut self, context_prefix: String) {
         self.session_context_prefix = context_prefix;
     }

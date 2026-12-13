@@ -1132,40 +1132,15 @@ impl EngineActor {
             }
             return;
         }
-        // Apply screen context the instant the async AX read finishes
+        // Apply screen context the instant the async AX read finishes.
+        // Note: screen hints are applied strictly via ASR hotword biasing and deterministic
+        // post-ASR term matching (`apply_context_terms`), and app profile formatting runs
+        // deterministically in `finish_with_style`. Never prepend `[App: ... | Screen terms: ...]`
+        // into the LLM user message, or small local models can echo/weave that metadata into output.
         if let Some(rx) = &self.pending_ctx_rx {
             if let Ok(ctx) = rx.try_recv() {
                 if let Some(asr) = self.asr.as_mut() {
                     asr.apply_context(&ctx.hints);
-                }
-                // Feed compact app + screen identifier context after pinned KV prefix (0ms re-prefill via LCP!)
-                let mut ctx_parts: Vec<String> = Vec::new();
-                if !ctx.app.is_empty() {
-                    let profile = classify_app(&ctx.app);
-                    let mode_tag = match profile {
-                        AppProfile::Code => "code",
-                        AppProfile::Chat => "chat",
-                        AppProfile::Prose => "prose",
-                    };
-                    ctx_parts.push(format!("App: {} ({mode_tag})", ctx.app));
-                }
-                let screen_terms: Vec<&str> = ctx
-                    .hints
-                    .iter()
-                    .filter(|h| {
-                        h.contains('_')
-                            || h.chars().skip(1).any(|c| c.is_uppercase())
-                            || h.contains(' ')
-                    })
-                    .take(12)
-                    .map(|s| s.as_str())
-                    .collect();
-                if !screen_terms.is_empty() {
-                    ctx_parts.push(format!("Screen terms: {}", screen_terms.join(", ")));
-                }
-                if !ctx_parts.is_empty() {
-                    self.llm
-                        .set_session_context(format!("[{}]\n", ctx_parts.join(" | ")));
                 }
                 self.latest_ctx = ctx;
                 self.pending_ctx_rx = None;

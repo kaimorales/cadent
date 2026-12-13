@@ -726,6 +726,12 @@ pub fn sanity_check(original: &str, raw_out: &str, cfg: &LlmConfig) -> Option<St
             return None;
         }
     }
+    // Reject leaked app/screen metadata markers if they were not spoken
+    for leaked in ["app:", "screen terms:"] {
+        if low.contains(leaked) && !orig_low.contains(leaked) {
+            return None;
+        }
+    }
     // Reject conversational chatbot replies / refusals ONLY when the speaker didn't say them!
     // (Prevents false positives on legitimate dictation like "I can't make it to lunch.")
     for bad in [
@@ -836,6 +842,15 @@ mod tests {
         let orig = "Can you send the deck to Sarah before Friday?";
         assert!(sanity_check(orig, "Sure! I will send it right away.", &cfg).is_none());
         assert!(sanity_check(orig, "I can't help with that request.", &cfg).is_none());
+        // Leaked prompt context metadata must never pass sanity_check
+        assert!(
+            sanity_check(
+                "the best possible model that could be ran on this laptop is",
+                "The best possible model that could be RAN on this laptop is App: Antigravity (code).",
+                &cfg
+            )
+            .is_none()
+        );
         assert_eq!(
             sanity_check(orig, "Can you send the deck to Sarah before Friday?", &cfg).as_deref(),
             Some("Can you send the deck to Sarah before Friday?")
