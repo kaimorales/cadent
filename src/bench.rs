@@ -453,6 +453,20 @@ const LLM_CASES: &[LlmCase] = &[
         must_not_contain: &["start over", "we should probably", "um"],
         must_end_with_question: false,
     },
+    LlmCase {
+        name: "cross_sent_correct",
+        input: "okay, let's push to main branch. And wait, no, actually let's push to dev branch.",
+        must_contain: &["dev branch"],
+        must_not_contain: &["main branch", "wait, no", "wait no"],
+        must_end_with_question: false,
+    },
+    LlmCase {
+        name: "question_trailing",
+        input: "is there any way to fix this without making the model bigger because I don't know",
+        must_contain: &["fix this", "bigger", "because", "don't know"],
+        must_not_contain: &["Sure", "Here is", "Yes,"],
+        must_end_with_question: false,
+    },
 ];
 
 fn eval_llm_case(case: &LlmCase, output: &str, cfg: &crate::config::LlmConfig) -> (bool, String) {
@@ -576,13 +590,18 @@ pub fn run_llm_bench(cfg: &Config, explicit_models: &[PathBuf], runs: usize) -> 
         // Warmup Metal pipelines
         let _ = eng.rewrite_raw(LLM_CASES[0].input, 64, true, 7);
 
-        // 1. Quality evaluation + Exact Equivalence Verification across all 10 torture cases
+        let pipeline = FastPipeline::from_config(cfg);
+        let known = cfg.known_terms();
+
+        // 1. Quality evaluation (full prepare -> LLM -> sanity_check fallback pipeline)
+        //    + Exact Equivalence Verification across all torture cases
         let mut passed = 0usize;
         let mut exact_all = true;
         for case in LLM_CASES {
-            let max_tok = ((case.input.split_whitespace().count() as f64) * 1.8 + 24.0) as i32;
-            let base = eng.rewrite_raw(case.input, max_tok, false, 0)?;
-            let spec = eng.rewrite_raw(case.input, max_tok, true, 7)?;
+            let prep = pipeline.prepare(case.input, &known);
+            let max_tok = ((prep.split_whitespace().count() as f64) * 1.8 + 24.0) as i32;
+            let base = eng.rewrite_raw(&prep, max_tok, false, 0)?;
+            let spec = eng.rewrite_raw(&prep, max_tok, true, 7)?;
             if !hybrid && base.text != spec.text {
                 exact_all = false;
                 println!(
@@ -590,11 +609,16 @@ pub fn run_llm_bench(cfg: &Config, explicit_models: &[PathBuf], runs: usize) -> 
                     case.name, base.text, spec.text
                 );
             }
-            let (ok, why) = eval_llm_case(case, &spec.text, &cfg.llm);
+            let effective = sanity_check(&prep, &spec.text, &cfg.llm)
+                .unwrap_or_else(|| pipeline.clean_short_fast(&prep));
+            let (ok, why) = eval_llm_case(case, &effective, &cfg.llm);
             if ok {
                 passed += 1;
             } else {
-                println!("  [QUAL FAIL] {:<20} ({why})\n    in : {}\n    out: {}", case.name, case.input, spec.text);
+                println!(
+                    "  [QUAL FAIL] {:<20} ({why})\n    in : {}\n    llm: {}\n    out: {}",
+                    case.name, case.input, spec.text, effective
+                );
             }
         }
 

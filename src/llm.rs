@@ -594,18 +594,7 @@ impl LlmManager {
 // =========================================================================
 
 fn contains_restart_phrase(s: &str) -> bool {
-    let low = s.to_lowercase();
-    low.contains("scratch that")
-        || low.contains("undo that")
-        || low.contains("delete that")
-        || low.contains("start over")
-        || low.contains("never mind")
-        || low.contains("wait no")
-        || low.contains("no wait")
-        || low.contains("no, wait")
-        || low.contains("make that")
-        || low.contains("actually no")
-        || low.contains("i meant")
+    crate::pipeline::has_self_correction_or_restart(s)
 }
 
 /// Find the byte end of the next stabilized completed sentence in `text[from_byte..]`.
@@ -1179,5 +1168,20 @@ impl StreamingLlmPipeline {
 impl Drop for StreamingLlmPipeline {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sentence_pipeline_does_not_split_across_comma_self_correction() {
+        let correction =
+            "okay, let's push to main branch. And wait, no, actually let's push to dev branch.";
+        assert_eq!(find_stabilized_sentence_end(correction, 0), None);
+
+        let normal = "We shipped the release yesterday. Now let's monitor the error rate closely.";
+        assert!(find_stabilized_sentence_end(normal, 0).is_some());
     }
 }

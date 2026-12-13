@@ -20,7 +20,7 @@ static RE_ISOLATED_FILLER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_SELF_CORRECT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(?:wait\s+no|no\s+wait|actually\s+wait|actually\s+no|make\s+that|sorry\s+i\s+meant|i\s+meant|let\s+me\s+rephrase|or\s+rather)\b",
+        r"(?i)\b(?:wait[\s,.;:!?]+(?:no|actually)|no[\s,.;:!?]+(?:wait|actually)|actually[\s,.;:!?]+(?:wait|no|never\s*mind)|make\s+that|sorry[\s,.;:!?]+i\s+meant|i\s+meant|let\s+me\s+rephrase|or\s+rather|never\s*mind)\b",
     )
     .unwrap()
 });
@@ -42,9 +42,15 @@ static RE_RESTART: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:actually\s+)?(?:let\s+me\s+start\s+over|start\s+over)\b[\s,.;:!?]*")
         .unwrap()
 });
+static RE_CLAUSE_CORRECT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)([.!?]?)\s*(?:\b(?:and|or|but|so|um+|uh+)\b[\s,]*)*\b(?:wait[\s,.;:!?]+(?:no|actually)|no[\s,.;:!?]+(?:wait|actually)|actually[\s,.;:!?]+(?:wait|no))(?:\s*,\s*(?:actually|no|wait)|\s+(?:actually|no|wait))*\b[\s,.;:!?]*",
+    )
+    .unwrap()
+});
 static RE_FILLERS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(um+|uh+|er+|erm|hmm+|you know|i mean|sort of|kind of|actually wait|wait no|no wait|sorry i meant|actually make that|let me rephrase)\b",
+        r"(?i)\b(um+|uh+|er+|erm|hmm+|you know|i mean|sort of|kind of|actually[\s,.;:!?]+(?:wait|no)|wait[\s,.;:!?]+(?:no|actually)|no[\s,.;:!?]+(?:wait|actually)|sorry[\s,.;:!?]+i meant|actually[\s,.;:!?]+make that|let me rephrase)\b",
     )
     .unwrap()
 });
@@ -99,6 +105,9 @@ impl FastPipeline {
             if s.is_empty() {
                 return String::new();
             }
+        }
+        if RE_CLAUSE_CORRECT.is_match(&s) {
+            s = apply_clause_self_correction(&s);
         }
         s = destutter(&s);
         if self.voice_commands {
@@ -635,6 +644,101 @@ pub fn apply_scratch_that(text: &str, known: &[String]) -> String {
     cur.trim().to_string()
 }
 
+/// Deterministic cross-sentence / clause-restart self-correction (e.g.
+/// `"okay, let's push to main branch. And wait, no, actually let's push to dev branch."`
+/// -> `"okay, let's push to dev branch."`).
+/// Leaves single-word / short-phrase swaps (like `"Monday wait no Wednesday"`) untouched for the LLM.
+pub fn apply_clause_self_correction(text: &str) -> String {
+    let mut cur = text.to_string();
+    for _ in 0..4 {
+        let Some(caps) = RE_CLAUSE_CORRECT.captures(&cur) else {
+            break;
+        };
+        let Some(m) = caps.get(0) else {
+            break;
+        };
+        let had_sent_end = caps.get(1).is_some_and(|g| !g.as_str().is_empty());
+        let before_raw = cur[..m.start()]
+            .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':'));
+        let after = cur[m.end()..].trim_start();
+        if before_raw.is_empty() || after.is_empty() {
+            break;
+        }
+        let after_words: Vec<&str> = RE_WORD.find_iter(after).map(|w| w.as_str()).collect();
+        if after_words.len() < 2 {
+            // Single-word swap (e.g. "Saturday, wait no Sunday") — let the LLM resolve it.
+            break;
+        }
+
+        // Locate the start of the immediately preceding sentence in `before_raw`
+        let sent_start = before_raw
+            .rfind(['.', '!', '?', '\n'])
+            .map(|i| {
+                let mut p = i + 1;
+                while p < before_raw.len() && before_raw.as_bytes()[p].is_ascii_whitespace() {
+                    p += 1;
+                }
+                p
+            })
+            .unwrap_or(0);
+        let prev_sent = &before_raw[sent_start..];
+        let first_after = after_words[0].to_lowercase();
+
+        // 1. Anchor splice: if the replacement restarts on a word from the abandoned sentence
+        //    (e.g. "okay, let's push to main branch" + "let's push to dev branch"),
+        //    splice directly at that anchor so prefixes like "okay, " are preserved!
+        let mut anchor_byte: Option<usize> = None;
+        let prev_matches: Vec<regex::Match<'_>> = RE_WORD.find_iter(prev_sent).collect();
+        for (idx, wm) in prev_matches.iter().enumerate().rev() {
+            let remaining_words = prev_matches.len() - idx;
+            if remaining_words >= 2 && wm.as_str().eq_ignore_ascii_case(&first_after) {
+                anchor_byte = Some(sent_start + wm.start());
+                break;
+            }
+        }
+
+        if let Some(pos) = anchor_byte {
+            let preserve_upper = before_raw[pos..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_uppercase());
+            let mut repl = after.to_string();
+            if preserve_upper {
+                let mut chs = repl.chars();
+                if let Some(c) = chs.next() {
+                    if c.is_lowercase() {
+                        repl = format!("{}{}", c.to_uppercase(), chs.as_str());
+                    }
+                }
+            }
+            cur = format!("{}{}", &before_raw[..pos], repl);
+            continue;
+        }
+
+        // 2. Full cross-sentence replacement: `. [And] wait, no, [actually] <>=3-word sentence>`
+        if had_sent_end && after_words.len() >= 3 {
+            let head = before_raw[..sent_start].trim_end();
+            let mut repl = after.to_string();
+            let mut chs = repl.chars();
+            if let Some(c) = chs.next() {
+                if c.is_lowercase() {
+                    repl = format!("{}{}", c.to_uppercase(), chs.as_str());
+                }
+            }
+            cur = if head.is_empty() {
+                repl
+            } else {
+                format!("{head} {repl}")
+            };
+            continue;
+        }
+
+        // Not a clause/sentence restart — leave for the LLM.
+        break;
+    }
+    cur.trim().to_string()
+}
+
 pub fn scrub_unicode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -658,6 +762,12 @@ pub fn scrub_unicode(text: &str) -> String {
     out
 }
 
+/// True if the text contains a self-correction, restart, or undo cue (punctuation-tolerant,
+/// e.g. `"wait, no"`, `"no, wait"`, `"actually, no"`, `"wait, actually"`, `"scratch that"`, `"start over"`).
+pub fn has_self_correction_or_restart(text: &str) -> bool {
+    RE_SELF_CORRECT.is_match(text) || RE_RESTART.is_match(text) || RE_SCRATCH.is_match(text)
+}
+
 /// Smart Gate: decides in microseconds whether an utterance genuinely benefits from LLM cleanup.
 /// In "auto" mode, short/clean dictations bypass the LLM entirely (0ms LLM cost!), while even
 /// 3-4 word self-corrections ("Tuesday wait no Thursday") still get resolved by the LLM!
@@ -670,7 +780,7 @@ pub fn should_run_llm(text: &str, cfg: &LlmConfig) -> bool {
         return false;
     }
     // Always let self-corrections >= 3 words through (e.g. "Tuesday wait no Thursday")
-    if words >= 3 && RE_SELF_CORRECT.is_match(text) {
+    if words >= 3 && has_self_correction_or_restart(text) {
         return true;
     }
     if words < cfg.min_words {
@@ -775,14 +885,26 @@ pub fn sanity_check(original: &str, raw_out: &str, cfg: &LlmConfig) -> Option<St
         }
     }
 
-    // Length bounds & content-word grounding (catches chatbot replies/hallucinations WITHOUT
-    // falsely rejecting legitimate false-start deletions that shorten a long disfluent utterance!)
+    // Length bounds & content-word grounding (catches chatbot replies/hallucinations AND silent
+    // tail truncation, while still allowing legitimate false-start deletions when disfluency or
+    // self-correction cues are actually present in the input).
+    const DISCOURSE_FILLERS: &[&str] = &[
+        "know", "mean", "like", "basically", "literally", "actually", "right", "okay", "yeah",
+        "well", "just", "sort", "kind", "really", "wait",
+    ];
     let ratio = (out.len() as f64) / (original.len().max(1) as f64);
-    let src_content: HashSet<String> = orig_words.into_iter().filter(|w| w.len() > 3).collect();
+    let orig_word_list: Vec<String> = RE_WORD
+        .find_iter(&orig_low)
+        .map(|m| m.as_str().to_string())
+        .collect();
+    let src_content: HashSet<String> = orig_words
+        .into_iter()
+        .filter(|w| w.len() > 3 && !DISCOURSE_FILLERS.contains(&w.as_str()))
+        .collect();
     let out_content: HashSet<String> = RE_WORD
         .find_iter(&low)
         .map(|m| m.as_str().to_string())
-        .filter(|w| w.len() > 3)
+        .filter(|w| w.len() > 3 && !DISCOURSE_FILLERS.contains(&w.as_str()))
         .collect();
     let shared = src_content.intersection(&out_content).count();
     let out_grounding = if out_content.is_empty() {
@@ -796,8 +918,13 @@ pub fn sanity_check(original: &str, raw_out: &str, cfg: &LlmConfig) -> Option<St
         (shared as f64) / (src_content.len() as f64)
     };
 
-    let min_ratio = if out_grounding >= 0.75 {
+    let allow_aggressive_trim =
+        has_self_correction_or_restart(original) || RE_FILLERS.is_match(original);
+
+    let min_ratio = if allow_aggressive_trim && out_grounding >= 0.75 {
         cfg.sanity_min_ratio.min(0.20)
+    } else if !allow_aggressive_trim {
+        cfg.sanity_min_ratio.max(0.55)
     } else {
         cfg.sanity_min_ratio
     };
@@ -806,11 +933,42 @@ pub fn sanity_check(original: &str, raw_out: &str, cfg: &LlmConfig) -> Option<St
     }
 
     if src_content.len() >= 4 {
-        // Accept if either source overlap meets threshold OR output is strongly grounded in source (>= 0.65)
-        let ok_overlap = src_overlap >= cfg.sanity_min_overlap
-            || (out_content.len() >= 2 && out_grounding >= 0.65);
+        let ok_overlap = if allow_aggressive_trim {
+            src_overlap >= cfg.sanity_min_overlap
+                || (out_content.len() >= 2 && out_grounding >= 0.65)
+        } else {
+            src_overlap >= cfg.sanity_min_overlap.max(0.65)
+        };
         if !ok_overlap {
             return None;
+        }
+    }
+
+    // Tail-preservation guardrail: even in self-corrections, the END of the utterance is the
+    // final intended version. Reject outputs that drop the entire trailing clause (e.g. a small
+    // model emitting EOS right after '?' or chopping a trailing clause like "because I don't know").
+    if orig_word_list.len() >= 6 && !out_content.is_empty() {
+        const NUMBER_WORDS: &[&str] = &[
+            "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+            "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+            "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+            "eighty", "ninety", "hundred", "thousand", "million", "billion", "dollars", "cents",
+            "percent",
+        ];
+        let tail_substantive: Vec<&str> = orig_word_list
+            .iter()
+            .rev()
+            .map(|s| s.as_str())
+            .filter(|w| w.len() > 3 && !DISCOURSE_FILLERS.contains(w))
+            .take(2)
+            .collect();
+        if tail_substantive.len() == 2 {
+            let out_has_digit = out.chars().any(|c| c.is_ascii_digit());
+            let tail_is_numeric =
+                out_has_digit && tail_substantive.iter().any(|w| NUMBER_WORDS.contains(w));
+            if !tail_is_numeric && tail_substantive.iter().all(|w| !out_content.contains(*w)) {
+                return None;
+            }
         }
     }
 
@@ -902,5 +1060,100 @@ mod tests {
         assert!(!is_transform_instruction("Thursday", "Tuesday"));
         let pipe = FastPipeline::from_config(&Config::default());
         assert_eq!(pipe.clean_short_fast("Um, sounds good."), "Sounds good.");
+    }
+
+    #[test]
+    fn test_punctuation_tolerant_self_correction_and_truncation_guard() {
+        let cfg = LlmConfig::default();
+
+        // Comma-punctuated self-corrections from streaming ASR must be recognized
+        assert!(has_self_correction_or_restart(
+            "okay, let's push to main branch. And wait, no, actually let's push to dev branch."
+        ));
+        assert!(has_self_correction_or_restart("Wait, actually let's use Rust."));
+        assert!(has_self_correction_or_restart("Actually, no, keep it local."));
+        assert!(!has_self_correction_or_restart(
+            "We shipped the release yesterday. Now let's monitor the error rate."
+        ));
+
+        // Cross-sentence self-correction output must be accepted
+        assert_eq!(
+            sanity_check(
+                "okay, let's push to main branch. And wait, no, actually let's push to dev branch.",
+                "Okay, let's push to dev branch.",
+                &cfg
+            )
+            .as_deref(),
+            Some("Okay, let's push to dev branch.")
+        );
+
+        // Trailing filler removal & numeric conversion must still pass
+        assert_eq!(
+            sanity_check(
+                "um so like can we push the demo to Monday wait no Wednesday morning you know",
+                "Can we push the demo to Wednesday morning?",
+                &cfg
+            )
+            .as_deref(),
+            Some("Can we push the demo to Wednesday morning?")
+        );
+        assert_eq!(
+            sanity_check(
+                "the budget went from three hundred wait no two hundred dollars down to fifty dollars",
+                "The budget went from $200 down to $50.",
+                &cfg
+            )
+            .as_deref(),
+            Some("The budget went from $200 down to $50.")
+        );
+
+        // Silent truncation of trailing clause or question tail must be rejected
+        assert!(
+            sanity_check(
+                "Is there any way to fix this without making the model bigger because I don't know",
+                "Is there any way to fix this without making the model bigger?",
+                &cfg
+            )
+            .is_none()
+        );
+        assert!(
+            sanity_check(
+                "Can we check why it sometimes cuts off the last part of a long sentence when I ask a question",
+                "Can we check why it sometimes cuts off?",
+                &cfg
+            )
+            .is_none()
+        );
+
+        // Deterministic cross-sentence / clause-restart self-correction
+        assert_eq!(
+            apply_clause_self_correction(
+                "okay, let's push to main branch. And wait, no, actually let's push to dev branch."
+            ),
+            "okay, let's push to dev branch."
+        );
+        assert_eq!(
+            apply_clause_self_correction(
+                "We shipped v1 yesterday. Let's push to main. Wait, no, let's switch to dev."
+            ),
+            "We shipped v1 yesterday. Let's switch to dev."
+        );
+        assert_eq!(
+            apply_clause_self_correction(
+                "I wanted to deploy the backend. Wait, no, let's fix the frontend first."
+            ),
+            "Let's fix the frontend first."
+        );
+        // Single-word swaps stay untouched for the LLM
+        assert_eq!(
+            apply_clause_self_correction("Let's go to the movie on Saturday, wait no Sunday."),
+            "Let's go to the movie on Saturday, wait no Sunday."
+        );
+        assert_eq!(
+            apply_clause_self_correction(
+                "the benchmark dropped latency from five hundred wait no four hundred milliseconds down to sixty milliseconds"
+            ),
+            "the benchmark dropped latency from five hundred wait no four hundred milliseconds down to sixty milliseconds"
+        );
     }
 }

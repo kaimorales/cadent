@@ -42,7 +42,7 @@
 #define NM_LOGITS_SIZE    1025
 #define NM_PREEMPH        0.97f
 #define NM_LOG_GUARD      5.9604645e-8f
-#define NM_SILENCE_RMS    0.008f
+#define NM_SILENCE_RMS    0.0035f
 
 /* Compact BPE prefix-trie for contextual hotword shallow fusion */
 #define HW_MAX_NODES      1024
@@ -767,7 +767,9 @@ static void apply_cache_drop1_fp16(MLMultiArray *prevClc, MLMultiArray *newClc, 
     NSInteger encodedSilentSamples = _trailingSilentSamples - unencodedSamples;
     BOOL alreadyFlushed = (encodedSilentSamples >= 2560);
     if (!alreadyFlushed) {
-        BOOL needExtraChunk = (_melFramesQueued >= 16 && _trailingSilentSamples < 800);
+        /* If >= 90ms of speech is queued right at key-up with < 80ms trailing silence,
+         * run one trailing silence lookahead chunk so final syllables/words aren't clipped. */
+        BOOL needExtraChunk = (_melFramesQueued >= 9 && _trailingSilentSamples < 800);
         NSInteger needFrames = NM_MEL_CHUNK - _melFramesQueued;
         if (needFrames < 1) needFrames = 1;
         NSInteger padSamples = needFrames * NM_HOP_LEN + NM_N_FFT / 2;
