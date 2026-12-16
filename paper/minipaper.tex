@@ -1,0 +1,432 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[margin=0.62in,top=0.58in,bottom=0.62in,columnsep=0.23in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage[hidelinks,colorlinks=true,linkcolor=cblue,citecolor=cblue,urlcolor=cblue]{hyperref}
+
+\definecolor{cblue}{RGB}{24,88,158}
+\definecolor{cteal}{RGB}{22,126,112}
+\definecolor{corange}{RGB}{214,88,12}
+\definecolor{cred}{RGB}{184,52,44}
+\definecolor{cpurple}{RGB}{110,96,168}
+\definecolor{cgray}{RGB}{92,98,106}
+
+\captionsetup{font=footnotesize,labelfont=bf,skip=3pt}
+\setlength{\parskip}{1.8pt}
+\setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+\setlength{\abovedisplayskip}{5pt}
+\setlength{\belowdisplayskip}{5pt}
+
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}%
+  {-6pt \@plus -1.5pt \@minus -1pt}%
+  {2.5pt \@plus 0.8pt}%
+  {\normalfont\normalsize\bfseries}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}%
+  {-4.5pt \@plus -1.2pt \@minus -0.8pt}%
+  {1.8pt \@plus 0.5pt}%
+  {\normalfont\small\bfseries}}
+\def\@listi{\leftmargin\leftmargini
+  \parsep 0pt
+  \topsep 1.5pt \@plus 0.8pt \@minus 0.8pt
+  \itemsep 1.2pt \@plus 0.4pt \@minus 0.4pt}
+\let\@listI\@listi
+\makeatother
+\setlength{\leftmargini}{1.20em}
+
+\title{\vspace{-1.9em}\large\textbf{Cadent: Empirical Benchmarking and Systems Optimization of Local Streaming Speech-to-Text Editing on Apple Silicon}}
+
+\author{\normalsize Kai Morales\\[-1pt]
+\footnotesize\href{https://github.com/kaimorales/cadent}{\texttt{github.com/kaimorales/cadent}} \quad$\cdot$\quad MIT License}
+
+\date{\vspace{-0.6em}\footnotesize December 2026 \quad|\quad Technical Mini-Paper (Apple Silicon M5 Pro)}
+
+\begin{document}
+\maketitle
+\vspace{-1.4em}
+
+\begin{abstract}
+\noindent Sequential local dictation stacks incur 600--4,800\,ms of key-up lag by running streaming Automatic Speech Recognition (ASR) before single-token local Large Language Model (LLM) cleanup. We evaluate and optimize \textbf{Cadent}, a 100\% local macOS engine (Rust, C++/Metal, Objective-C; \texttt{1.20\,GiB} RSS, \texttt{291\,MiB} dirty \texttt{phys\_footprint} with \texttt{Nemotron 0.6B} CoreML INT8 + \texttt{Qwen2.5-1.5B-Q4\_K\_M}), on an Apple M5 Pro:
+\textbf{(1)}~Repairing an omitted \texttt{cache\_drop\_size=1} boundary in exported CoreML Conformer caches without retraining cuts micro-WER across 400 LibriSpeech utterances by \textbf{2.94$\times$} on \texttt{test-clean} (\textbf{12.44\% $\to$ 4.23\%}) and \textbf{2.45$\times$} on \texttt{test-other} (\textbf{24.32\% $\to$ 9.92\%}, $-$962 errors).
+\textbf{(2)}~Extending PredGen-style input-time speculation~\cite{li2025predgen} with tail stitching and LCP KV reuse achieves up to \textbf{24.1$\times$} foreground LLM speedup on long paragraphs, \textbf{13.30\% $\to$ 8.57\%} oracle disfluency WER (\texttt{Q8\_0}, disjoint 95\% CI vs.\ regex), and \textbf{63.5\,ms} p50 strict 1$\times$ real-time paced key-up latency (280\,ms pause; 78.6\,ms at 0\,ms, zero pre-timer drain).
+\textbf{(3)}~Hardware profiling uncovers a \textbf{+138\%} \texttt{ggml-metal} dispatch cliff at $B{=}16{\to}17$ and an \textbf{+81.5\%} ASR contention slowdown under \texttt{CPUAndGPU}, reduced to \textbf{+7.2\%} via \texttt{CPUAndNeuralEngine}.
+\end{abstract}
+
+% =========================================================================
+% Top-of-page-2 floats declared early so Figure 1 + Figure 2 anchor on Page 2
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    node distance=0.28cm and 1.55cm,
+    box/.style={rectangle, rounded corners=2.5pt, draw=#1, fill=#1!8, thick, align=center, font=\footnotesize, inner sep=4.5pt, minimum height=0.96cm},
+    arr/.style={-{Stealth[length=2.1mm]}, thick, color=cgray}
+]
+\node[box=cgray] (mic) {\textbf{CoreAudio + vDSP}\\Warm SPSC Ring\\512-pt Mel ($<0.1$\,ms)};
+\node[box=cteal, right=of mic] (ane) {\textbf{CoreML ASR (ANE/CPU)}\\Nemotron 0.6B INT8\\160\,ms, \texttt{cache\_drop=1}};
+\node[box=cpurple, right=of ane] (coord) {\textbf{Rust Coordinator}\\Coalesced \texttt{SpecPreGen}\\(2w / 160\,ms pause)};
+\node[box=cblue, right=of coord] (gpu) {\textbf{Apple Metal4 GPU}\\In-Proc \texttt{llama.cpp}\\LCP KV + Fused Verify};
+\node[box=corange, right=of gpu] (out) {\textbf{NEON + macOS AX}\\16-wide Argmax\\Caret Insert (+1--3\,ms)};
+
+\draw[arr] (mic) -- node[above=2.5pt,font=\scriptsize]{16\,kHz} (ane);
+\draw[arr] (ane) -- node[above=2.5pt,font=\scriptsize]{Partial $X_t$} (coord);
+\draw[arr] (coord) -- node[above=2.5pt,font=\scriptsize]{Draft $\hat{Y}_t$} (gpu);
+\draw[arr] (gpu) -- node[above=2.5pt,font=\scriptsize]{Verified $Y^*$} (out);
+
+\node[below=0.28cm of mic.south west, anchor=north west, font=\scriptsize\bfseries, text=cgray] (tl) {Default Policy (2w+Pause, excl.\ AX):};
+\node[right=0.18cm of tl, font=\scriptsize, fill=cteal!12, draw=cteal!60, rounded corners=2pt, inner sep=3.5pt] (p1) {\textbf{Post-Drain (50 WAVs):} 37.0\,ms (0\,ms) / 10.4\,ms (280\,ms) p50};
+\node[right=0.25cm of p1, font=\scriptsize, fill=cblue!12, draw=cblue!60, rounded corners=2pt, inner sep=3.5pt] (p2) {\textbf{Strict 1$\times$ Paced (15 WAVs, pre-push \texttt{t0}):} 78.6\,ms (0\,ms) / 63.5\,ms (280\,ms) p50};
+\end{tikzpicture}%
+}
+\caption{\textbf{Cadent Local macOS Pipeline.} CoreML streaming ASR runs under \texttt{CPUAndNeuralEngine} (off the Metal GPU), while coalesced background \texttt{SpecPreGen} maintains an LCP KV cache and output draft on Metal4 (\texttt{1.20\,GiB} RSS / \texttt{291\,MiB} dirty \texttt{phys\_footprint}).}
+\label{fig:arch}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\begin{subfigure}[t]{0.50\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\linewidth, height=3.85cm,
+    xlabel={Batch Size $B$ (Tokens in One Forward Pass)},
+    ylabel={Forward Pass Latency (ms)},
+    xmin=0, xmax=262, ymin=0, ymax=64,
+    xtick={1,32,64,128,160,192,256},
+    x tick label style={font=\scriptsize},
+    y tick label style={font=\scriptsize},
+    label style={font=\footnotesize},
+    grid=major, grid style={dashed,gray!25},
+    legend pos=south east, legend style={font=\scriptsize,fill=white,fill opacity=0.92,inner sep=2pt}
+]
+\fill[cred!10] (axis cs:17,0) rectangle (axis cs:32,64);
+\node[font=\tiny\bfseries, text=cred!85!black, align=center] at (axis cs:24.5,56.5) {Dead\\Zone};
+\draw[dashed, cgray] (axis cs:128,0) -- (axis cs:128,64);
+\node[font=\tiny\bfseries, text=cgray, anchor=west] at (axis cs:131,56.5) {+38\% in $(128,160]$};
+
+\addplot[color=cblue, thick, mark=*, mark size=1.3pt] coordinates {
+    (1,7.89) (4,8.85) (8,9.49) (12,11.62) (16,12.40) (17,27.97)
+    (24,27.78) (32,28.37) (48,29.75) (64,31.16) (96,32.88)
+    (128,35.37) (160,47.09) (192,47.77) (256,51.99)
+};
+\addlegendentry{1.5B \texttt{Q8\_0} (1,565\,MB)}
+
+\addplot[color=corange, thick, mark=square*, mark size=1.2pt] coordinates {
+    (1,5.09) (4,6.77) (8,7.29) (12,10.94) (16,11.85) (17,28.24)
+    (24,27.95) (32,28.31) (48,29.76) (64,31.72) (96,33.84)
+    (128,34.97) (160,48.33) (192,50.60) (256,54.07)
+};
+\addlegendentry{1.5B \texttt{Q4\_K\_M} (935\,MB)}
+
+\addplot[color=cteal, thick, dashed, mark=triangle*, mark size=1.3pt] coordinates {
+    (1,5.34) (4,6.96) (8,7.28) (12,12.29) (16,13.06) (17,27.80)
+    (24,27.69) (32,28.66) (48,30.31) (64,32.06) (96,34.03)
+    (128,36.58) (160,49.18) (192,49.65) (256,55.38)
+};
+\addlegendentry{1.5B \texttt{Q3\_K\_M} (780\,MB)}
+
+\node[font=\tiny\bfseries, text=cblue, anchor=west, align=left] at (axis cs:42,46.5) {$B{=}17$: +138\% cliff;\\\texttt{Q8\_0} meets \texttt{Q4\_K\_M}};
+\draw[->, cblue, thin] (axis cs:41,43.5) -- (axis cs:18.5,29.0);
+\end{axis}
+\end{tikzpicture}
+\caption{\texttt{ggml-metal} Batch Dispatch Cliffs (M5 Pro, 300-tok KV)}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.48\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=8.5pt,
+    width=\linewidth, height=3.85cm,
+    ylabel={Micro-WER (\%)},
+    ymin=0, ymax=30,
+    symbolic x coords={ANE-Raw,ANE-Drop1,ONNX-560,TDT-VAD,EOU-120M},
+    xtick=data,
+    x tick label style={font=\scriptsize, rotate=12, anchor=east},
+    y tick label style={font=\scriptsize},
+    label style={font=\footnotesize},
+    grid=major, grid style={dashed,gray!25},
+    legend pos=north east, legend style={font=\scriptsize,fill=white,fill opacity=0.92,inner sep=2pt}
+]
+\addplot+[fill=cblue!75, draw=cblue, error bars/.cd, y dir=both, y explicit] coordinates {
+    (ANE-Raw,12.44)  += (0,1.14) -= (0,1.31)
+    (ANE-Drop1,4.23) += (0,1.33) -= (0,1.05)
+    (ONNX-560,2.25)  += (0,0.49) -= (0,0.48)
+    (TDT-VAD,6.25)   += (0,1.77) -= (0,1.58)
+    (EOU-120M,5.79)  += (0,0.83) -= (0,0.92)
+};
+\addlegendentry{\texttt{test-clean} (4,542w)}
+
+\addplot+[fill=corange!75, draw=corange, error bars/.cd, y dir=both, y explicit] coordinates {
+    (ANE-Raw,24.32)  += (0,2.23) -= (0,2.18)
+    (ANE-Drop1,9.92) += (0,2.10) -= (0,1.74)
+    (ONNX-560,5.57)  += (0,1.06) -= (0,1.00)
+    (TDT-VAD,6.50)   += (0,1.17) -= (0,1.08)
+    (EOU-120M,15.82) += (0,2.12) -= (0,1.86)
+};
+\addlegendentry{\texttt{test-other} (4,091w)}
+\end{axis}
+\end{tikzpicture}
+\caption{400-Utterance LibriSpeech Micro-WER (95\% Bootstrap CIs)}
+\end{subfigure}
+\caption{\textbf{Hardware \& ASR Diagnostics.} (a) \texttt{ggml-metal} jumps +138\% at $B{=}16{\to}17$ and +38\% in $(128,160]$; \texttt{Q4\_K\_M} leads by 55\% at $B{=}1$, whereas \texttt{Q8\_0} matches or beats K-quants at most batched $B{\ge}17$ sizes (minor reversals at $B{=}32,128$). (b) Runtime \texttt{cache\_drop\_size=1} removes 962 errors across 400 LibriSpeech utterances with strictly disjoint 95\% utterance-bootstrap CIs.}
+\label{fig:cliff_ls}
+\end{figure*}
+
+% =========================================================================
+\section{Problem, Scope \& Evaluation Hygiene}
+\label{sec:intro}
+
+Local dictation stacks typically serialize streaming ASR behind an HTTP server (\texttt{llama-server}/Ollama) decoding at batch size $B=1$, causing 600--4,800\,ms of key-up lag. Our research question was empirical: \emph{can a 100\% local streaming ASR + LLM disfluency-editing pipeline achieve sub-70\,ms key-up latency inside a 16\,GB Apple Silicon unified-memory budget without sacrificing ASR accuracy or greedy-equivalent LLM output?}
+
+\textbf{System Overview (Fig.~\ref{fig:arch}).} Cadent removes Python, Swift, Electron, and HTTP hops. A lock-free CoreAudio ring buffer feeds incremental Accelerate \texttt{vDSP} 512-pt log-mel frames ($<0.1$\,ms/chunk) into CoreML \texttt{Nemotron 0.6B INT8} (160\,ms chunks) pinned via \texttt{CPUAndNeuralEngine}. In parallel, coalesced background \texttt{SpecPreGen} jobs (default: every 2 new words or a 160\,ms pause) warm an in-process \texttt{llama.cpp} Metal4 LCP KV cache and draft cleaned outputs during speech. At key-up, Cadent runs fused verification with 16-wide ARM64 NEON argmax and inserts text via \texttt{AXSelectedText} ($\sim$1--3\,ms, excluded from compute timings).
+
+\textbf{Benchmarking \& Audit Discipline.} On-device ML claims often break under subtle measurement leaks. Our harnesses (\texttt{src/bench.rs}, \texttt{tools/}) enforce five controls:
+\begin{itemize}
+    \item \textbf{Pre-Timer Drain Audit:} Early unpaced replays drained background workers before starting the key-up clock (measuring \emph{post-drain finalization}, 37.0 $\to$ 10.4\,ms). We separate that regime from strict \textbf{1$\times$ real-time paced replay} (\texttt{cadent bench paced}), which sleeps each 160\,ms chunk to wall-clock arrival and starts \texttt{t0} \emph{before} synchronous final-chunk ASR ingestion so all in-flight ANE and Metal queue wait is counted (78.6 $\to$ 63.5\,ms).
+    \item \textbf{True Physical Memory Accounting:} Standard \texttt{ru\_maxrss} reports \texttt{1.20\,GiB} (including read-only \texttt{mmap}'d GGUF weights); we pair it with macOS \texttt{task\_vm\_info.\allowbreak phys\_footprint} (\texttt{291\,MiB} dirty RAM).
+    \item \textbf{Statistical Uncertainty \& Interleaving:} Multi-trial timing runs are interleaved after warmup; all corpus micro-WERs and paired ablation deltas report 1,000-resample 95\% utterance-level bootstrap CIs.
+    \item \textbf{Empirical FP16 Equivalence Audits:} Rather than assuming exact-arithmetic equivalence holds on Metal FP16 kernels, we audit postprocessed output strings against standalone $B{=}1$ decoding across pooled runs and disclose non-zero tie-break rates.
+    \item \textbf{Single-Device Scope:} All measurements ran on one Apple M5 Pro (48\,GB RAM, macOS 27.2, Homebrew \texttt{llama.cpp} build 12977); speaker counts (7 LibriSpeech, 1 \texttt{DisfluencySpeech}), prompt lengths, and negative results are reported verbatim.
+\end{itemize}
+
+% =========================================================================
+\section{Root-Cause Fixes \& Systems Mechanisms}
+\label{sec:methods}
+
+\subsection{Runtime \texttt{cache\_drop\_size=1} CoreML Repair}
+Out of the box, exported \texttt{Nemotron 0.6B CoreML INT8} (160\,ms chunk, 17 mel frames, 16 pre-cache frames, 2 committed output frames + 1 lookahead frame) scores 12.44\% \texttt{test-clean} and 24.32\% \texttt{test-other} micro-WER. Inspecting \texttt{encoder.mlmodelc/\allowbreak model.mil} exposed an export defect: all 24 FastConformer layers~\cite{rekesh2023fastconformer} append \emph{all 3} frames into \texttt{new\_cache\_last\_channel} ($[24,1,70,1024]$) and \texttt{new\_cache\_last\_time} ($[24,1,1024,8]$) and increment \texttt{cache\_last\_channel\_len} by 3, whereas audio advances by only 2 frames---causing a $1.5\times$ temporal cache warp.
+
+Without retraining or re-exporting, \texttt{coreml\_asr.m} reconstructs NeMo's omitted \texttt{cache\_drop\_size=1} boundary in double-buffered FP16 \texttt{MLMultiArray} ping-pong tensors ($\text{old}[2:] \mathbin{\Vert} \text{cur}[0:2]$, $\text{len} \leftarrow \min(70, \text{len}+2)$, $<0.1$\,ms/chunk), followed by a 1-chunk final flush decoding all 3 frames.
+
+\subsection{Dictation-Adapted Fused Verification (SPFV)}
+Building on PredGen~\cite{li2025predgen} and shallow GEC verification~\cite{sun2021instantaneous}, suppose background speculation holds $(X_{t-1}, \hat{Y}_{t-1}, \text{done})$, where $\text{done}$ holds iff $\hat{Y}_{t-1}$ is a completed \texttt{<EOS>}-terminated greedy decode of prompt $P(X_{t-1})$. When final transcript $X_T$ arrives with budget $M \ge 1$ (if $\text{done} \land X_T = X_{t-1} \land |\hat{Y}_{t-1}| \le M$, Cadent returns $\hat{Y}_{t-1}$ in $\sim$0.2\,ms):
+\begin{enumerate}
+    \item \textbf{Boundary-Trimmed Tail Stitching ($\hat{Y}$):} Unlike open-ended spoken QA~\cite{li2025predgen}, dictation grows monotonically; an unstitched prior draft $\hat{Y}_{t-1}$ always mismatches at its trailing punctuation when new words arrive. Cadent strips trailing punctuation plus one unstable boundary token, stitches newly spoken tail tokens from $X_T$, and appends predicted terminal punctuation (\texttt{.} or \texttt{?}).
+    \item \textbf{Capped LCP Prompt Delta ($\Delta P$):} Given tokenized prompt $P_{\text{full}} = [p_0, \dots, p_{L-1}]$ and cached KV tokens $K$, we set
+    \begin{equation}
+        c = \min\!\bigl(\mathrm{LCP}(K, P_{\text{full}}),\; L - 1\bigr), \quad \Delta P = P_{\text{full}}[c:],
+    \end{equation}
+    evicting KV positions $[c,\infty)$ so $|\Delta P| \ge 1$ always holds, even if a revised transcript is shorter than $K$.
+    \item \textbf{Fused Causal Pass \& Rollback:} With batch cap $B_{\max}=256$ and cliff-aware draft length $d \le \min(|\hat{Y}|, M, 255, B_{\max} - |\Delta P|)$, Cadent runs one causal pass when $d>0$:
+    \begin{equation}
+        X_{\text{fused}} = \bigl[\Delta P,\; \hat{Y}[0:d]\bigr], \qquad B = |\Delta P| + d \le 256.
+    \end{equation}
+    Accepting the longest consecutive non-\texttt{<EOS>} matching prefix $a \in [0, \min(d,M)]$ with greedy prediction $y_{\text{next}}$ at row $a$, Cadent evicts rejected KV entries $[L+a, \infty)$ (rolling back mid-sentence repairs like \emph{``Tuesday, wait no, Thursday''}), exits in 1 pass if $a=M$ or $y_{\text{next}}=\texttt{<EOS>}$, and otherwise continues verification until \texttt{<EOS>} or $M$.
+\end{enumerate}
+
+\noindent\textbf{Greedy-Equivalence Invariant \& FP16 Caveat.} Under exact arithmetic, causal masking ensures that evaluating $[\Delta P, \hat{Y}[0:d]]$ produces identical KV states on $[0..L-1]$ and identical argmax tokens for every matched draft prefix $k < a$; evicting $[L+a, \infty)$ restores exact state before appending $y_{\text{next}}$, guaranteeing the exact token sequence of standalone $B{=}1$ greedy decoding (capped at budget $M$, provided exact-hit cache entries are \texttt{<EOS>}-completed greedy decodes). On Metal FP16 kernels, batched vs.\ $B{=}1$ reduction order can still flip near-exact logit ties, so Section~\ref{sec:factorial} audits empirical postprocessed string agreement directly rather than relying on the exact-arithmetic invariant alone.
+
+\begin{table*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrr}
+\toprule
+\textbf{Split (Words, Spks)} & \textbf{Engine (Compute Unit)} & \textbf{Chunk} & \textbf{Tail p50} & \textbf{Tail p95} & \textbf{Tail p99} & \textbf{Micro WER} & \textbf{95\% Boot CI} & \textbf{RTF p50} \\
+\midrule
+\multirow{5}{*}{\shortstack[l]{\textbf{test-clean}\\(200 utts, 4 spks,\\4,542 words)}}
+ & \emph{nemotron-ane-RAW (no drop)} & 160\,ms & 10.0\,ms & 13.9\,ms & 17.3\,ms & 12.44\% & $[11.13, 13.58]$\% & 0.071$\times$ \\
+ & \textbf{nemotron-ane (\texttt{cache\_drop=1})} & 160\,ms & \textbf{10.2\,ms} & \textbf{14.4\,ms} & \textbf{15.3\,ms} & \textbf{4.23\%} & $[3.18, 5.56]$\% & 0.072$\times$ \\
+ & \textbf{nemotron-0.6b-int8 (CPU 6t)} & 560\,ms & 32.4\,ms & 35.2\,ms & 37.3\,ms & \textbf{2.25\%} & $[1.77, 2.74]$\% & 0.062$\times$ \\
+ & parakeet-tdt-vad (CPU 6t) & VAD & 0.0\,ms & 74.2\,ms & 104.1\,ms & 6.25\% & $[4.67, 8.02]$\% & \textbf{0.017$\times$} \\
+ & parakeet-eou-120m-int8 (CPU 6t) & 160\,ms & 28.6\,ms & 29.9\,ms & 31.2\,ms & 5.79\% & $[4.87, 6.62]$\% & 0.065$\times$ \\
+\midrule
+\multirow{5}{*}{\shortstack[l]{\textbf{test-other}\\(200 utts, 3 spks,\\4,091 words)}}
+ & \emph{nemotron-ane-RAW (no drop)} & 160\,ms & 0.0\,ms & 14.6\,ms & 15.8\,ms & 24.32\% & $[22.14, 26.55]$\% & 0.072$\times$ \\
+ & \textbf{nemotron-ane (\texttt{cache\_drop=1})} & 160\,ms & \textbf{0.0\,ms} & \textbf{13.3\,ms} & \textbf{14.8\,ms} & \textbf{9.92\%} & $[8.18, 12.02]$\% & 0.073$\times$ \\
+ & \textbf{nemotron-0.6b-int8 (CPU 6t)} & 560\,ms & 31.6\,ms & 32.8\,ms & 33.5\,ms & \textbf{5.57\%} & $[4.57, 6.63]$\% & 0.060$\times$ \\
+ & parakeet-tdt-vad (CPU 6t) & VAD & 0.0\,ms & 70.8\,ms & 254.2\,ms & 6.50\% & $[5.42, 7.67]$\% & \textbf{0.018$\times$} \\
+ & parakeet-eou-120m-int8 (CPU 6t) & 160\,ms & 28.7\,ms & 29.0\,ms & 29.1\,ms & 15.82\% & $[13.96, 17.94]$\% & 0.067$\times$ \\
+\bottomrule
+\end{tabular}%
+}
+\caption{\textbf{400-Utterance LibriSpeech ASR Evaluation (8,633 words, 7 total speakers, 48.6\,min).} Utterance bootstrap CIs capture within-subset variance across the 7 speakers. Runtime \texttt{cache\_drop\_size=1} cuts CoreML WER by 2.94$\times$ (\texttt{clean}) and 2.45$\times$ (\texttt{other}).}
+\label{tab:ls}
+\end{table*}
+
+\subsection{\texttt{ggml-metal} Dispatch Cliffs \& Heuristic Scheduler}
+Profiling \texttt{ggml-metal} across 15 batch sizes $B \in [1,256]$ at a 300-token KV prefix (\texttt{tools/profile\_metal\_256.cpp}, median of 5 runs; Fig.~\ref{fig:cliff_ls}a) reveals sharp kernel-dispatch discontinuities:
+\begin{itemize}
+    \item \textbf{Cliff \#1 ($B = 16 \to 17$, +138\%):} On \texttt{Qwen2.5-1.5B-Q4\_K\_M}, latency jumps from \textbf{11.85\,ms} (1,350\,tok/s, vectorized \texttt{mul\_mv}) to \textbf{28.24\,ms} (602\,tok/s, tiled \texttt{mul\_mm\_tensor})---adding 16.39\,ms for one token (persists $2.09\times$ under \texttt{GGML\_METAL\_\allowbreak TENSOR\_DISABLE=1}).
+    \item \textbf{Plateau ($B = 17 \to 128$) \& Cliff \#2 ($(128,160]$, +38\%):} Adding 111 tokens ($17 \to 128$) costs only \textbf{+6.73\,ms} ($28.24 \to 34.97$\,ms), followed by a +13.36\,ms jump between 128 and 160 ($48.33$\,ms), then scaling to 4,735\,tok/s (\texttt{Q4\_K\_M}), 4,924\,tok/s (\texttt{Q8\_0}), and 10,826\,tok/s (\texttt{0.5B}) at $B{=}256$.
+    \item \textbf{Cliff-Avoiding Scheduler:} In \texttt{llm\_engine.cpp}, passes with total length $N \in [17,32]$ avoid the dead zone by capping fused draft $d = 16 - |\Delta P|$ when $|\Delta P| \le 15$ or chunking $17 \le \text{rem} \le 36$ into $B \le 16$ micro-batches; larger passes ($N \ge 33$) fuse up to $B_{\max}=256$.
+\end{itemize}
+
+% =========================================================================
+% Top-of-page-4 table declared here so Table 2 sits cleanly atop Page 4
+\begin{table*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrl}
+\toprule
+\textbf{Model} & \textbf{Fixture (Words/Tok)} & \textbf{M0 Base} & \textbf{BG Pre} & \textbf{A: Raw+Sep} & \textbf{B: Raw+Fus} & \textbf{C: Prg+Sep} & \textbf{D: Prg+Fus} & \textbf{E: Sti+Sep} & \textbf{F: Sti+Fus} & \textbf{F Stats (Passes, Gain, EQ)} \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{\textbf{Qwen2.5-1.5B}\\\texttt{Q4\_K\_M}\\(935\,MB)}}
+ & \texttt{tech\_24w} (24w, 31t) & 217.9\,ms & 51.6\,ms & 63.8\,ms & 56.2\,ms & 42.3\,ms & 37.2\,ms & 35.4\,ms & \textbf{29.7\,ms} & 1.0p, 7.3$\times$, EQ \\
+ & \texttt{retro\_13w} (13w, repair) & 139.4\,ms & 22.9\,ms & 38.8\,ms & 42.8\,ms & 44.6\,ms & 35.8\,ms & 43.0\,ms & \textbf{35.3\,ms} & 4.0p, 3.9$\times$, EQ \\
+ & \texttt{long\_64w} (64w, 70t) & 424.3\,ms & 95.1\,ms & 93.9\,ms & 94.8\,ms & 52.9\,ms & 42.8\,ms & 47.2\,ms & \textbf{33.1\,ms} & 1.0p, 12.8$\times$, EQ \\
+ & \texttt{para\_132w} (132w, 149t) & 852.1\,ms & 365.4\,ms & 375.1\,ms & 377.6\,ms & 73.2\,ms & 62.2\,ms & 61.6\,ms & \textbf{53.6\,ms} & 1.0p, 15.9$\times$, EQ \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{\textbf{Qwen2.5-1.5B}\\\texttt{Q8\_0}\\(1,565\,MB)}}
+ & \texttt{tech\_24w} (24w, 34t) & 304.6\,ms & 63.7\,ms & 119.5\,ms & 110.9\,ms & 113.5\,ms & 119.9\,ms & 113.0\,ms & 118.7\,ms & 11.0p, 2.6$\times$, EQ \\
+ & \texttt{retro\_13w} (13w, repair) & 175.7\,ms & 28.2\,ms & 48.2\,ms & 51.1\,ms & 50.9\,ms & 40.7\,ms & 50.4\,ms & \textbf{40.4\,ms} & 4.0p, 4.3$\times$, EQ \\
+ & \texttt{long\_64w} (64w, 70t) & 592.6\,ms & 113.8\,ms & 115.6\,ms & 116.5\,ms & 55.3\,ms & 42.7\,ms & 48.2\,ms & \textbf{32.9\,ms} & 1.0p, 18.0$\times$, EQ \\
+ & \texttt{para\_132w} (132w, 147t) & 1,187.7\,ms & 428.9\,ms & 440.5\,ms & 443.4\,ms & 71.6\,ms & 60.2\,ms & 63.3\,ms & \textbf{49.3\,ms} & 1.0p, \textbf{24.1$\times$}, EQ \\
+\midrule
+\multicolumn{11}{c}{\textbf{150 Single-Speaker \texttt{DisfluencySpeech} Utterances (last-3-word cutoff; 294-tok prompt; identical LCP KV; foreground p50 / p95 in ms)}} \\
+\midrule
+\textbf{1.5B \texttt{Q4\_K\_M}} & 150 utts (p50/p95) & 174.6 / 240.9 & 40.8 (6.06p) & 49.2 / 84.4 & 45.5 / 82.3 & 45.8 / 77.7 & \textbf{40.0} / 78.8 & 43.5 / 77.4 & \textbf{40.1} / 82.0 & 3.88p, 10\% 1p, 150/150 EQ \\
+\textbf{1.5B \texttt{Q8\_0}} & 150 utts (p50/p95) & 225.4 / 325.0 & 55.9 (6.32p) & 60.0 / 103.5 & 53.9 / 97.8 & 50.5 / 88.9 & \textbf{43.6} / 88.8 & 47.9 / 90.7 & \textbf{44.0} / 93.5 & 3.86p, 12\% 1p, 150/150 EQ \\
+\bottomrule
+\end{tabular}%
+}
+\caption{\textbf{Controlled 3$\times$2 Speculation Ablation (Identical LCP KV Cache, 294-Token Prompt).} Background pre-generation (\texttt{BG Pre}) is shown alongside foreground key-up latency. Fixture code labels in \texttt{src/bench.rs}: \texttt{tech\_25w} (24 words), \texttt{retro\_self\_correct} (13 words), \texttt{long\_64w}, \texttt{para\_140w} (132 words).}
+\label{tab:factorial}
+\end{table*}
+
+% =========================================================================
+\section{Experimental Validation}
+\label{sec:eval}
+
+\subsection{400-Utterance LibriSpeech ASR Evaluation}
+Table~\ref{tab:ls} and Fig.~\ref{fig:cliff_ls}b benchmark five streaming ASR configurations across \textbf{400 LibriSpeech utterances}~\cite{panayotov2015librispeech}: 200 \texttt{test-clean} (1,563.5\,s, 4,542 words, 4 speakers) and 200 \texttt{test-other} (1,354.1\,s, 4,091 words, 3 speakers). Runtime \texttt{cache\_drop\_size=1} cuts CoreML Nemotron micro-WER by \textbf{2.94$\times$} on \texttt{test-clean} (565 $\to$ 192 errors) and \textbf{2.45$\times$} on \texttt{test-other} (995 $\to$ 406 errors) at \textbf{14.8--15.3\,ms} p99 tail latency (vs.\ 104--254\,ms for \texttt{parakeet-tdt-vad}). 560\,ms CPU ONNX Nemotron retains the lowest raw WER (2.25\% / 5.57\%) via 6-frame right-context lookahead at 31.6--32.4\,ms median tail latency and remains selectable in \texttt{config.toml}.
+
+\subsection{3$\times$2 Speculation Ablation \& Disfluency Cleanup WER}
+\label{sec:factorial}
+
+Table~\ref{tab:factorial} isolates two factors under the identical 294-token 4-shot formal prompt and LCP KV cache: \textbf{Draft Policy} (\textbf{Raw} 7-token prompt lookup~\cite{saxena2023prompt}; \textbf{PredGen-Prior} unstitched $\hat{Y}_{t-1}$~\cite{li2025predgen}; or \textbf{Stitched} prior + tail + extension) $\times$ \textbf{Prefill Path} (\textbf{Separate} vs.\ \textbf{Fused}). Three nuanced results emerge:
+\begin{enumerate}
+    \item \textbf{Prefill Fusion (\texttt{E}$\to$\texttt{F}):} Saves \textbf{8.0--15.3\,ms} on long paragraphs (\texttt{long\_64w}, \texttt{para\_132w}), reaching \textbf{32.9--53.6\,ms} in \textbf{1.0 pass} (15.9--24.1$\times$ over \texttt{M0}). On 150 \texttt{DisfluencySpeech} utterances~\cite{wang2024disfluencyspeech} (Switchboard re-recordings~\cite{godfrey1992switchboard}, last-3-word cutoff), fusion saves a paired median of \textbf{+5.51\,ms} (95\% CI $[+0.27, +6.34]$, mean $+2.63$\,ms) on \texttt{Q4\_K\_M}, whereas \texttt{Q8\_0}'s CI crosses zero ($+1.35$\,ms, $[-0.38, +6.59]$) and regresses by \textbf{+5.7\,ms} on \texttt{tech\_24w} due to an early lexical divergence (11 passes).
+    \item \textbf{Tail Stitching vs.\ PredGen (\texttt{D}$\to$\texttt{F}):} On 64w--132w continuous paragraphs, stitching eliminates Pass~2 and saves \textbf{8.6--10.9\,ms} (14--23\%) over \texttt{D}. On short ($\sim$20-word) conversational utterances, stitching lifts 1-pass completions (\textbf{0.7\% $\to$ 10.0\%} \texttt{Q4\_K\_M}; \textbf{0.0\% $\to$ 12.0\%} \texttt{Q8\_0}) and trims mean passes (4.32 $\to$ 3.88), but latency is practically a wash on \texttt{Q4\_K\_M} ($+0.28$\,ms paired median, $[+0.07, +0.60]$; mean $-0.46$\,ms; p95 78.8 $\to$ 82.0\,ms).
+    \item \textbf{Empirical FP16 String Agreement:} In the factorial pass, cell \texttt{F} matched standalone $B{=}1$ postprocessed strings on \textbf{150/150} utterances for both \texttt{Q4\_K\_M} and \texttt{Q8\_0}. Across pooled runs (350 \texttt{Q4\_K\_M}, 300 \texttt{Q8\_0}), \texttt{Q8\_0} stayed \textbf{300/300}, while \texttt{Q4\_K\_M} showed \textbf{$\sim$0.6\%} (2/350) FP16 batch-order tie-breaks (\texttt{0.5B}: 148/150; \texttt{3B}: 147/150).
+\end{enumerate}
+
+\textbf{Oracle Disfluency Cleanup WER \& Prompt-Style Diagnostic.} Across 150 \texttt{DisfluencySpeech} oracle transcripts (2,917 gold words in \texttt{transcript\_c}), raw \texttt{transcript\_a} has \textbf{13.30\%} micro-WER ($[11.31, 15.62]$\%, 388 edits), repetition regex yields \textbf{12.86\%} ($[10.98, 15.01]$\%, 375 edits), and literal \emph{``uh''/``um''} deletion yields \textbf{10.49\%}. Deploying our 294-token \emph{formal} dictation prompt \emph{increased} Switchboard WER to \textbf{15.80\%} (13.85--16.32\% across 0.5B--3B) because Switchboard preserves casual markers (\emph{``Yeah''}, \emph{``I guess''}) verbatim. Switching to a matched 263-token 4-shot \emph{verbatim-deletion} prompt drops micro-WER to \textbf{9.53\%} ($[8.00, 11.39]$\%, 278 edits) on \texttt{Q4\_K\_M} and \textbf{8.57\%} ($[7.17, 10.07]$\%, 250 edits) on \texttt{Q8\_0}---a \textbf{33.3\%} relative edit reduction vs.\ regex with strictly disjoint 95\% CIs.
+
+\subsection{End-to-End Key-Up Regimes, Contention \& Quantization}
+
+\textbf{Post-Drain vs.\ Strict 1$\times$ Real-Time Paced Replay (Fig.~\ref{fig:pareto}, Table~\ref{tab:e2e}).} Under unpaced post-drain finalization across 50 \texttt{DisfluencySpeech} WAVs (326.9\,s audio), our default \texttt{2w+pause} policy cuts latency from 71.8 $\to$ \textbf{37.0\,ms} p50 (0\,ms pause) and 55.3 $\to$ \textbf{10.4\,ms} p50 (280\,ms pause) at a 4.49--4.52\% host-timed speculative compute ratio (host-timed background LLM calls / audio duration). At 280\,ms pause, \texttt{Pause-only} (3.60\%, 10.3\,ms) Pareto-dominates \texttt{2w+pause} (4.52\%, 10.4\,ms).
+
+Under strict \textbf{1$\times$ real-time paced replay} (\texttt{cadent bench paced 15}, zero pre-timer drain, clock starting \emph{before} synchronous final-chunk ASR push), in-flight ANE and Metal queue wait adds $\sim$41--53\,ms p50 over post-drain finalization, yielding \textbf{78.6 $\to$ 63.5\,ms} p50 (\textbf{153.3 $\to$ 105.1\,ms} p95) on 15 \texttt{DisfluencySpeech} WAVs and \textbf{70.5 $\to$ 23.8\,ms} p50 (\textbf{0.2\,ms} LLM exact hit at 280\,ms) on 5 TTS clips. A 100-dictation stability run gave $p_{50}=30.8$\,ms, $p_{99}=51.4$\,ms, $+1.5$\,ms first-20 vs.\ last-20 drift, and $+5.6$\,MiB RSS growth.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\linewidth, height=3.45cm,
+    xlabel={Host-Timed Speculative Compute Ratio (\% of Audio)},
+    ylabel={Post-Drain p50 (ms)},
+    xmin=0, xmax=5.5, ymin=0, ymax=80,
+    x tick label style={font=\scriptsize},
+    y tick label style={font=\scriptsize},
+    label style={font=\footnotesize},
+    grid=major, grid style={dashed,gray!25},
+    legend pos=north east, legend style={font=\scriptsize,fill=white,fill opacity=0.92,inner sep=2pt}
+]
+\addplot[color=cred, very thick, mark=*, mark size=1.6pt] coordinates {
+    (0.17,71.8) (3.33,47.7) (3.37,46.3) (3.77,43.8) (4.49,37.0) (5.05,37.9)
+};
+\addlegendentry{0\,ms pause}
+
+\addplot[color=cteal, very thick, mark=square*, mark size=1.5pt] coordinates {
+    (0.18,55.3) (3.60,10.3) (3.64,10.3) (3.95,10.3) (4.52,10.4) (4.92,10.5)
+};
+\addlegendentry{280\,ms pause}
+
+\node[font=\tiny, anchor=west] at (axis cs:0.32,71.8) {Disabled};
+\node[font=\tiny, anchor=north east] at (axis cs:3.25,44.0) {Pause-only};
+\node[font=\tiny\bfseries, text=cblue, anchor=north] at (axis cs:4.35,28.5) {2w+pause (default)};
+\draw[->, cblue, thin] (axis cs:4.40,29.5) -- (axis cs:4.49,35.8);
+\node[font=\tiny, anchor=south] at (axis cs:5.15,39.5) {1w};
+\end{axis}
+\end{tikzpicture}
+\caption{\textbf{SpecPreGen Cadence Pareto Frontier (50 \texttt{DisfluencySpeech} WAVs, 326.9\,s, post-drain).} Policies swept: Disabled, Pause-only, 8w/4w/2w/1w + pause. At 280\,ms, \texttt{Pause-only} (3.60\%, 10.3\,ms) dominates \texttt{2w+pause} (4.52\%, 10.4\,ms).}
+\label{fig:pareto}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrr}
+\toprule
+\textbf{End-to-End Regime (Default 2w+Pause)} & \textbf{0\,ms p50 (p95/max)} & \textbf{280\,ms p50 (p95/max)} & \textbf{BG Ratio} \\
+\midrule
+Post-drain (50 \texttt{DisfluencySpeech} WAVs) & 37.0 (75.1) & 10.4 (43.7) & 4.5\% \\
+\textbf{Strict 1$\times$ paced (15 \texttt{DisfluencySpeech})} & \textbf{78.6} (153.3) & \textbf{63.5} (105.1) & 6.6\% \\
+\textbf{Strict 1$\times$ paced (5 macOS \texttt{say} TTS)} & \textbf{70.5} (72.1) & \textbf{23.8} (56.3) & --- \\
+\bottomrule
+\end{tabular}%
+}
+\caption{\textbf{End-to-End Compute Latency (ms, excl.\ $\sim$1--3\,ms AX insert).} Strict 1$\times$ paced starts \texttt{t0} before synchronous final-chunk ASR ingestion (\texttt{1.20\,GiB} RSS, \texttt{291\,MiB} dirty \texttt{phys\_footprint}). TTS 280\,ms hits \texttt{0.2\,ms} exact LLM cache.}
+\label{tab:e2e}
+\end{table}
+
+\textbf{Cross-Engine Contention \& Quantization Tradeoff (Table~\ref{tab:contention}).} Against isolated controls ($N{=}20$, \texttt{bench\_contention.mm}), placing CoreML ASR on \texttt{CPUAndGPU} slows ASR by \textbf{+81.5\%} and Metal LLM passes by \textbf{+16.4--17.7\%}; pinning to \texttt{CPUAndNeuralEngine} drops penalties to \textbf{+7.2\%} ASR and \textbf{+2.8--6.4\%} LLM. Across a unified 5-point \texttt{Qwen2.5-1.5B} quantization ladder (\texttt{Q8\_0}, \texttt{Q4\_K\_M}, \texttt{IQ4\_XS}, \texttt{Q3\_K\_M}, \texttt{Q2\_K}), \texttt{Q8\_0} matches or beats 3--4-bit quants on long single-pass paragraphs (\texttt{32.2\,ms} on 64w, \texttt{53.7\,ms} on 132w = 22.6$\times$ gain) and improves matched cleanup WER (8.57\% vs.\ 9.53\%), whereas \texttt{Q4\_K\_M} is faster on short utterances (40.1 vs.\ 44.0\,ms) and saves 630\,MB weight RAM. Extreme 2-bit \texttt{Q2\_K} (639\,MB) fails greedy string equivalence \textbf{5/5} times on \texttt{long\_64w}.
+
+\begin{table}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{ASR Compute Unit ($N{=}20$)} & \textbf{Iso ASR} & \textbf{Con ASR} & \textbf{ASR $\Delta$} & \textbf{LLM B16 ($\Delta$)} & \textbf{LLM B64 ($\Delta$)} \\
+\midrule
+Isolated Metal LLM & --- & --- & --- & 12.75\,ms & 31.48\,ms \\
+\textbf{\texttt{CPUAndNeuralEngine}} & 10.28\,ms & 11.02\,ms & \textbf{+7.2\%} & 13.56\,ms (+6.4\%) & 32.36\,ms (+2.8\%) \\
+CoreML Default (\texttt{All}) & 10.41\,ms & 11.03\,ms & +6.0\% & 13.13\,ms (+3.0\%) & 32.00\,ms (+1.7\%) \\
+\textbf{\texttt{CPUAndGPU} (Contend)} & 16.35\,ms & 29.68\,ms & \textbf{+81.5\%} & 15.01\,ms (+17.7\%) & 36.63\,ms (+16.4\%) \\
+\texttt{CPUOnly} & 18.93\,ms & 21.00\,ms & +10.9\% & 13.57\,ms (+6.4\%) & 32.17\,ms (+2.2\%) \\
+\bottomrule
+\end{tabular}%
+}
+\caption{\textbf{Isolated vs.\ Concurrent Hardware Contention (\texttt{tools/bench\_contention.mm}).} CoreML \texttt{All} shows slightly smaller point deltas than \texttt{CPUAndNeuralEngine}; 20 trials without dispersion or placement traces cannot rank that margin.}
+\label{tab:contention}
+\end{table}
+
+% =========================================================================
+\section{Negative Results, Failure Modes \& Limitations}
+\label{sec:limits}
+
+\begin{itemize}
+    \item \textbf{KV Cache Quantization (\texttt{Q8\_0} KV):} 5--14\% \emph{slower} than \texttt{F16} KV across $B{=}1..128$ at $\sim$350-token dictation lengths due to dequantization overhead.
+    \item \textbf{80\,ms Micro-Stride (\texttt{drop=2}):} Doubled CoreML ASR RTF ($0.11\times \to 0.21\times$) with no WER improvement.
+    \item \textbf{Hybrid SSM/DeltaNet Incompatibility:} Models lacking partial-tail KV rollback (\texttt{Qwen3.5-0.8B}: 99.9\,ms; \texttt{Qwen3.5-2B}: 166.9\,ms) fall back to $B{=}1$ decode (vs.\ 52.9\,ms on \texttt{Qwen2.5-1.5B})---an implementation constraint rather than a controlled family ablation.
+    \item \textbf{Prompt-Style Mismatch \& Eval Boundaries:} Oracle cleanup WER (8.57--9.53\%) was measured under the 263-token verbatim-deletion prompt rather than end-to-end ASR through the deployed 304-token formal prompt (15.80\% on Switchboard due to style mismatch).
+    \item \textbf{Hardware, Speaker \& Power Scope:} Single M5 Pro (48\,GB) with \texttt{ggml-metal}; 7 LibriSpeech and 1 \texttt{DisfluencySpeech} speaker; host-timed compute ratio (4.5--6.6\%) vs.\ \texttt{powermetrics} Joules; $\sim$1--3\,ms AX insert excluded; M1--M4 Air replication open.
+\end{itemize}
+
+% =========================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+Cadent pairs runtime CoreML \texttt{cache\_drop\_size=1} repair ($-$962 errors across 400 LibriSpeech utterances), cliff-aware PredGen-style fused verification (up to 24.1$\times$ LLM speedup), and ANE isolation (avoiding an +81.5\% GPU contention penalty) to reach \textbf{63.5\,ms} p50 strict 1$\times$ real-time paced key-up latency (280\,ms pause; 78.6\,ms at 0\,ms) inside \textbf{291\,MiB} dirty RAM (\texttt{1.20\,GiB} RSS). Reproducible code and benchmark harnesses are open-sourced at \href{https://github.com/kaimorales/cadent}{\texttt{github.com/kaimorales/cadent}}.
+
+\noindent\textbf{Tooling Disclosure.} Native implementation, benchmark harnesses, and LaTeX typesetting were accelerated using AI coding agents (Gemini 4 Neon); experimental design, root-cause diagnostics, and validation audits are the author's own.
+
+\begin{thebibliography}{7}
+\footnotesize
+\setlength{\itemsep}{0.6pt}
+\bibitem{li2025predgen} S.~Li and A.~Grover. PredGen: Accelerated Inference of Large Language Models through Input-Time Speculation for Real-Time Speech Interaction. \emph{COLM / arXiv:2506.15556}, 2025.
+\bibitem{saxena2023prompt} A.~Saxena. Prompt Lookup Decoding. \emph{GitHub}, 2023.
+\bibitem{sun2021instantaneous} X.~Sun et al. Instantaneous Grammatical Error Correction with Shallow Aggressive Decoding. \emph{ACL}, 2021.
+\bibitem{rekesh2023fastconformer} D.~Rekesh et al. Fast Conformer with Linearly Scalable Attention for Efficient Speech Recognition. \emph{IEEE ASRU}, 2023.
+\bibitem{panayotov2015librispeech} V.~Panayotov et al. LibriSpeech: An ASR Corpus Based on Public Domain Audio Books. \emph{ICASSP}, 2015.
+\bibitem{godfrey1992switchboard} J.~Godfrey et al. SWITCHBOARD: Telephone Speech Corpus for Research and Development. \emph{ICASSP}, 1992.
+\bibitem{wang2024disfluencyspeech} K.~Wang and D.~Herremans. DisfluencySpeech -- Single-Speaker Conversational Speech Dataset with Paralanguage. \emph{IEEE TENCON}, pp.~469--472, 2024.
+\end{thebibliography}
+
+\end{document}
